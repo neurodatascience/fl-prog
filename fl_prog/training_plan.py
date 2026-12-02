@@ -2,12 +2,12 @@ from functools import wraps
 from typing import ClassVar
 
 from fedbiomed.common.datamanager import DataManager
-from fedbiomed.common.dataset import TabularDataset
 from fedbiomed.common.optimizers.declearn import AdamModule
 from fedbiomed.common.optimizers.optimizer import Optimizer
 from fedbiomed.common.training_plans import TorchTrainingPlan
 from torch import optim
 
+from fl_prog.dataset import TabularDatasetWithEmptyColumns
 from fl_prog.model import LogisticRegressionModelWithShift
 from fl_prog.scaffold import LocalAwareScaffoldClientModule
 
@@ -60,9 +60,9 @@ class FLProgTrainingPlan(TorchTrainingPlan):
             "from typing import ClassVar",
             "import torch.optim as optim",
             "from fedbiomed.common.datamanager import DataManager",
-            "from fedbiomed.common.dataset import TabularDataset",
             "from fedbiomed.common.optimizers.declearn import AdamModule",
             "from fedbiomed.common.optimizers.optimizer import Optimizer",
+            "from fl_prog.dataset import TabularDatasetWithEmptyColumns",
             "from fl_prog.model import LogisticRegressionModelWithShift",
             "from fl_prog.scaffold import LocalAwareScaffoldClientModule",
         ]
@@ -135,7 +135,7 @@ class FLProgTrainingPlan(TorchTrainingPlan):
     @set_colnames
     def training_data(self):
         return DataManager(
-            dataset=TabularDataset(
+            dataset=TabularDatasetWithEmptyColumns(
                 input_columns=[self.col_time, self.col_subject_id],
                 target_columns=self.cols_biomarker,
             )

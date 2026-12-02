@@ -87,6 +87,29 @@ class SiteData(NamedTuple):
     acceleration_factors: np.ndarray
 
 
+def _parse_missing_biomarkers(
+    specs: Iterable[str], n_sites: int, cols_biomarker: list[str]
+) -> dict[str, list[str]]:
+    """Parse ``SITE:NAME`` specs into biomarker names keyed by node ID."""
+    missing_biomarkers = {}
+    for spec in specs:
+        node_id, sep, name = spec.partition(":")
+        if not sep or node_id not in {f"{i + 1}" for i in range(n_sites)}:
+            raise ValueError(
+                f"Invalid missing biomarker spec {spec!r}: expected SITE:NAME with "
+                f"SITE from 1 to {n_sites}"
+            )
+        if name not in cols_biomarker:
+            raise ValueError(
+                f"Unknown biomarker {name!r} in {spec!r}, expected one of "
+                f"{cols_biomarker}"
+            )
+        names = missing_biomarkers.setdefault(node_id, [])
+        if name not in names:
+            names.append(name)
+    return missing_biomarkers
+
+
 def _broadcast(*list_args: Iterable) -> list[list]:
     """Repeat single-value args to match the longest arg."""
     list_args = [list(arg) for arg in list_args]
@@ -294,6 +317,7 @@ def simulate_data(
     scaling_factor_max: float = DEFAULT_SCALING_FACTOR_MAX,
     na_ratio: float = DEFAULT_NA_RATIO,
     sites: Iterable[str] = (),
+    missing_biomarker_specs: Iterable[str] = (),
     rng_seed: int | None = None,
 ):
     """Simulate data for multiple sites.
@@ -307,6 +331,7 @@ def simulate_data(
       visits.
     """
     sites = list(sites)
+    missing_biomarker_specs = list(missing_biomarker_specs)
     settings = dict(locals())  # function arguments only
 
     site_specs = [_parse_site_spec(spec) for spec in sites]
@@ -368,6 +393,10 @@ def simulate_data(
             rng,
         )
 
+    missing_biomarkers = _parse_missing_biomarkers(
+        missing_biomarker_specs, len(sites_data), cols_biomarker
+    )
+
     dpath_out = get_dpath_latest(dpath_data, use_today=True) / tag
     dpath_out.mkdir(parents=True, exist_ok=True)
 
@@ -379,6 +408,7 @@ def simulate_data(
         if pooled and site_specs[i_site].cross_sectional:
             cross_sectional_nodes.append(node_id)
         df_data = _build_df(site, cols_biomarker, na_ratio=na_ratio, rng=rng)
+        df_data.loc[:, missing_biomarkers.get(node_id, [])] = np.nan
         fname_tsv = _get_fname_out(tag, i_site)
         fpath_tsv = dpath_out / fname_tsv
         df_data.to_csv(fpath_tsv, sep="\t", index=False)
@@ -403,6 +433,7 @@ def simulate_data(
         "subjects_by_node": subjects_by_node,
         # training subjects at these nodes keep only their first visit after the split
         "cross_sectional_nodes": cross_sectional_nodes,
+        "missing_biomarkers": missing_biomarkers,
         "need_scaling": False,
     }
     if "biomarker_names" in config:
@@ -486,6 +517,13 @@ def simulate_data(
         " first visit of training subjects. Requires single values for"
         " --n-subjects, --t0-min and --t0-max."
     ),
+)
+@click.option(
+    "--missing-biomarker",
+    "missing_biomarker_specs",
+    type=str,
+    multiple=True,
+    help="Biomarker with no data at a site, as SITE:NAME (e.g. 1:biomarker_0).",
 )
 def main(**params):
     simulate_data(**params)

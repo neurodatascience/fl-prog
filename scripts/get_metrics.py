@@ -161,8 +161,7 @@ def _get_personalize_fn(
             print(f"\tPersonalization algorithm: {algorithm} (seed {seed})")
             model_args = json_results["settings"]["model_args"]["lr_with_shift"]
             penalty_weight = get_penalty_weight(
-                n_entries=len(df_data_train),
-                n_features=len(cols_biomarker),
+                n_observed=int(df_data_train[cols_biomarker].notna().sum().sum()),
                 n_subjects=df_data_train[cols["col_subject"]].nunique(),
             )
             t_test = df_data_test[cols["col_timepoint"]].to_numpy(dtype=float)

@@ -72,9 +72,12 @@ def get_n_timepoints_suffix(n_timepoints: int | None) -> str:
 # ----- fl_prog (Fed-BioMed) model -----
 
 
-def get_penalty_weight(n_entries: int, n_features: int, n_subjects: int) -> float:
-    """Weight of the per-subject penalties relative to the summed data term."""
-    return n_entries * n_features / n_subjects
+def get_penalty_weight(n_observed: int, n_subjects: int) -> float:
+    """Weight of the per-subject penalties relative to the summed data term.
+
+    ``n_observed`` is the number of non-missing biomarker values in the training data.
+    """
+    return n_observed / n_subjects
 
 
 def _sample(

@@ -229,7 +229,8 @@ class LogisticRegressionModelWithShift(nn.Module):
     def get_loss(self, predicted: torch.Tensor, actual: torch.Tensor) -> torch.Tensor:
         # subject-dependent component
         loss = (
-            self._get_nll(predicted, actual).sum() / actual.numel()
+            self._get_nll(predicted, actual).sum()
+            / (~torch.isnan(actual)).sum().clamp(min=1)
             + self._get_participant_penalties().mean()
         )
 

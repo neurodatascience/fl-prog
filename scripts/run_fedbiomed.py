@@ -13,6 +13,7 @@ from fedbiomed.common.serializer import Serializer
 from fedbiomed.researcher.aggregators.fedavg import FedAverage
 from fedbiomed.researcher.aggregators.scaffold import Scaffold
 
+from fl_prog.aggregator import MissingBiomarkerFedAverage
 from fl_prog.model import LogisticRegressionModelWithShift
 from fl_prog.training_plan import FLProgTrainingPlan
 from fl_prog.utils.constants import (
@@ -28,6 +29,7 @@ from fl_prog.utils.io import (
     DEFAULT_DPATH_FEDBIOMED,
     DEFAULT_DPATH_RESULTS,
     get_dpath_latest,
+    get_missing_biomarkers,
     get_node_id_map,
     load_json,
     save_json,
@@ -179,14 +181,18 @@ def _get_training_args(
     return training_args
 
 
-def _get_aggregator(aggregator_name: str):
-    return {
-        "fedavg": FedAverage(),
-        "fedprox": FedAverage(),  # FedProx is FedAvg with additional training arg
-        "fedprox_shared": FedAverage(),
-        "scaffold_native": Scaffold(server_lr=1),
-        "scaffold_adam": FedAverage(),  # Scaffold is handled by declearn optimizers
-    }[aggregator_name]
+def _get_aggregator(
+    aggregator_name: str,
+    cols_biomarker: Iterable[str],
+    missing_biomarkers: dict[str, list[str]],
+):
+    if aggregator_name == "scaffold_native":
+        return Scaffold(server_lr=1)
+    if aggregator_name == "scaffold_adam":
+        # Scaffold is handled by declearn optimizers
+        return FedAverage()
+    # FedProx is FedAvg with additional training arg
+    return MissingBiomarkerFedAverage(cols_biomarker, missing_biomarkers)
 
 
 def _get_agg_optimizer(aggregator_name: str):
@@ -203,6 +209,7 @@ def _run_experiment(
     training_args: dict,
     n_rounds: int = DEFAULT_N_ROUNDS,
     aggregator_name: str = DEFAULT_AGGREGATOR_NAME,
+    missing_biomarkers: dict[str, list[str]] | None = None,
     with_tensorboard: bool = False,
     dpath_tensorboard: Path | None = None,
     save_training_replies: bool = False,
@@ -221,7 +228,11 @@ def _run_experiment(
             model_args=model_args,
             round_limit=n_rounds,
             training_args=training_args,
-            aggregator=_get_aggregator(aggregator_name),
+            aggregator=_get_aggregator(
+                aggregator_name,
+                model_args["colnames"]["cols_biomarker"],
+                missing_biomarkers or {},
+            ),
             agg_optimizer=_get_agg_optimizer(aggregator_name),
             node_selection_strategy=None,
             tensorboard=with_tensorboard,
@@ -398,6 +409,15 @@ def run_fedbiomed(
         raise RuntimeError(f"Expected a JSON file at {fpath_config}")
 
     node_id_map = get_node_id_map(fpath_config)
+    missing_biomarkers = {
+        f"{NODE_PREFIX}{node_id}": names
+        for node_id, names in get_missing_biomarkers(fpath_config).items()
+    }
+    if missing_biomarkers and aggregator_name.startswith("scaffold"):
+        raise click.UsageError(
+            f"{aggregator_name} does not support biomarkers missing at a node: "
+            f"{missing_biomarkers}"
+        )
 
     try:
         model_args = _get_model_args(
@@ -470,6 +490,7 @@ def run_fedbiomed(
             training_args=training_args,
             n_rounds=n_rounds,
             aggregator_name=aggregator_name,
+            missing_biomarkers=missing_biomarkers,
             with_tensorboard=with_tensorboard,
             dpath_tensorboard=dpath_tensorboard,
             save_training_replies=save_training_replies,
@@ -489,6 +510,7 @@ def run_fedbiomed(
             training_args=training_args,
             n_rounds=n_rounds,
             aggregator_name=aggregator_name,
+            missing_biomarkers=missing_biomarkers,
             with_tensorboard=with_tensorboard,
             dpath_tensorboard=dpath_tensorboard,
             save_training_replies=save_training_replies,

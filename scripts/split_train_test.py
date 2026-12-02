@@ -406,6 +406,7 @@ def split_train_test(
             subjects_cross_sectional=subjects_cross_sectional,
         )
     json_data_new["cross_sectional_nodes"] = cross_sectional_nodes
+    json_data_new["missing_biomarkers"] = json_data_old.get("missing_biomarkers", {})
     json_data_new["need_scaling"] = json_data_old["need_scaling"]
     json_data_new["scaling_references"] = scaling_references
     json_data_new["do_not_merge"] = json_data_old.get("do_not_merge", [])

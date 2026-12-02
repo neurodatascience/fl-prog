@@ -124,6 +124,11 @@ def get_node_id_map(fpath_json) -> dict[str, str]:
     )
 
 
+def get_missing_biomarkers(fpath_json) -> dict[str, list[str]]:
+    """Return the biomarkers with no data at each node, keyed by node ID."""
+    return load_json(Path(fpath_json)).get("missing_biomarkers", {})
+
+
 def load_json(fpath_json: Path) -> dict | list:
     return json.loads(fpath_json.read_text())
 

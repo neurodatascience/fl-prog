@@ -1,5 +1,6 @@
 """Shared plotting helpers."""
 
+import textwrap
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -70,6 +71,29 @@ def get_categorical_palette(labels: list[str]) -> dict[str, str | tuple]:
     else:
         colors = CATEGORICAL_COLORS
     return dict(zip(labels, colors))
+
+
+def wrap_label(label: str, width: int) -> str:
+    """Break ``label`` into lines of about ``width`` characters.
+
+    Lists of sites break between sites (at " / "), with about the same number of
+    sites per line. Other labels break before " + ", then at spaces and hyphens.
+    """
+    if " / " in label:
+        sites = label.split(" / ")
+        n_lines = -(-len(label) // width)
+        n_per_line = -(-len(sites) // n_lines)
+        return " /\n".join(
+            " / ".join(sites[i : i + n_per_line])
+            for i in range(0, len(sites), n_per_line)
+        )
+    first, *rest = label.split(" + ")
+    parts = [first, *(f"+ {part}" for part in rest)]
+    return "\n".join(
+        line
+        for part in parts
+        for line in textwrap.wrap(part, width, break_long_words=False)
+    )
 
 
 def get_axes_size_for_labels(

@@ -5,8 +5,8 @@ run and centralized DPMoSt/Leaspy, showing all seeds of a multi-seed run.
 Datasets (``--dataset``):
 
 - ``adni`` (``run_adni_seeds.sh``): splits ``iid`` (Fed-BioMed federated and
-  centralized, DPMoSt, Leaspy), ``noniid_site`` and ``noniid_diag`` (Fed-BioMed
-  federated).
+  centralized, DPMoSt, Leaspy) and the other site splits in
+  ``ADNI_CONDITION_LABELS`` (Fed-BioMed federated).
 - ``synthetic`` (``run_synthetic_seeds.sh``): splits
   ``overlap100`` (Fed-BioMed federated and centralized, DPMoSt, Leaspy) and the other
   site splits in ``SYNTHETIC_CONDITION_LABELS`` (Fed-BioMed federated). Ground-truth
@@ -68,6 +68,7 @@ from fl_prog.results import (
     true_params_by_subject,
 )
 from fl_prog.utils.constants import (
+    ADNI_CONDITION_LABELS,
     CLICK_CONTEXT_SETTINGS,
     SYNTHETIC_CONDITION_LABELS,
     Setup,
@@ -115,15 +116,15 @@ DATASETS = {
         tag_prefix="adni_harmonized",
         condition_centralized="iid-centralized",
         conditions_federated={
-            "iid-federated": "IID",
-            "noniid-site": "Non-IID (site)",
-            "noniid-diag": "Non-IID (diag.)",
+            f"{condition}-federated": label
+            for condition, label in ADNI_CONDITION_LABELS.items()
         },
         condition_splits={
             "iid-centralized": "iid",
-            "iid-federated": "iid",
-            "noniid-site": "noniid_site",
-            "noniid-diag": "noniid_diag",
+            **{
+                f"{condition}-federated": condition
+                for condition in ADNI_CONDITION_LABELS
+            },
         },
         split_baselines="iid",
         default_dpath_results=Path(DEFAULT_DPATH_RESULTS) / "2026_11_08",

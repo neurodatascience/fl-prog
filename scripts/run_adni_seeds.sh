@@ -14,7 +14,9 @@
 #
 # Environment overrides: SEEDS, FL_PROG_DATE, RESULTS_DIR, LOG_DIR, MAX_USER_THREADS,
 # FBM_EXTRA_ARGS / DPMOST_EXTRA_ARGS / LEASPY_EXTRA_ARGS (e.g. for smoke tests),
-# N_TIMEPOINTS, FORECAST_AFTER, FORECAST_JOBS, FORECAST_THREADS, FORECAST_EXTRA_ARGS
+# N_TIMEPOINTS, FORECAST_AFTER, FORECAST_JOBS, FORECAST_THREADS, FORECAST_EXTRA_ARGS,
+# BASELINES, FBM_DIR_IID / FBM_DIR_CENTRAL / FBM_DIR_SITE / FBM_DIR_DIAG (Fed-BioMed
+# instance of each lane, relative to the repo, e.g. to run two configs at once)
 
 set -uo pipefail
 
@@ -66,20 +68,25 @@ declare -A COND_ARGS=(
 )
 CONDITIONS="iid noniid_site noniid_diag"
 
+FBM_DIR_IID=${FBM_DIR_IID:-fedbiomed}
+FBM_DIR_CENTRAL=${FBM_DIR_CENTRAL:-fedbiomed-centralized}
+FBM_DIR_SITE=${FBM_DIR_SITE:-fedbiomed-noniid-site}
+FBM_DIR_DIAG=${FBM_DIR_DIAG:-fedbiomed-noniid-diag}
 # Fed-BioMed lane -> "fedbiomed dir|condition|setup"
 declare -A FBM_LANES=(
-    [iid-federated]="fedbiomed|iid|federated"
-    [iid-centralized]="fedbiomed-centralized|iid|centralized"
-    [noniid-site]="fedbiomed-noniid-site|noniid_site|federated"
-    [noniid-diag]="fedbiomed-noniid-diag|noniid_diag|federated"
+    [iid-federated]="${FBM_DIR_IID}|iid|federated"
+    [iid-centralized]="${FBM_DIR_CENTRAL}|iid|centralized"
+    [noniid-site]="${FBM_DIR_SITE}|noniid_site|federated"
+    [noniid-diag]="${FBM_DIR_DIAG}|noniid_diag|federated"
 )
 # nodes to start in each Fed-BioMed dir
 declare -A FBM_NODES=(
-    [fedbiomed]="1 2 3 4 5"
-    [fedbiomed-centralized]="centralized"
-    [fedbiomed-noniid-site]="1 2 3 4 5"
-    [fedbiomed-noniid-diag]="1 2 3 4 5"
+    [${FBM_DIR_IID}]="1 2 3 4 5"
+    [${FBM_DIR_CENTRAL}]="centralized"
+    [${FBM_DIR_SITE}]="1 2 3 4 5"
+    [${FBM_DIR_DIAG}]="1 2 3 4 5"
 )
+BASELINES=${BASELINES-"dpmost leaspy"} # set to "" to skip the baselines
 
 # ===== helpers =====
 log() { echo "[$(date '+%F %T')] $*"; }
@@ -136,7 +143,7 @@ prep_one() {
         IFS='|' read -r dpath_fbm lane_cond _ <<<"${FBM_LANES[$lane]}"
         [ "$lane_cond" = "$cond" ] || continue
         run "${SCRIPTS_DIR}/add_datasets_to_nodes.py" --tag "$final" \
-            --nodes-dir "${ROOT_DIR}/${dpath_fbm}" || return 1
+            --nodes-dir "${ROOT_DIR}/${dpath_fbm}" --skip-missing-nodes || return 1
     done
 }
 
@@ -183,7 +190,7 @@ cmd_start_nodes() {
             wait_for_threads
             # own session/process group, so that stopping also stops node subprocesses
             setsid $NICE fedbiomed node -p "${ROOT_DIR}/${dpath_fbm}/node-${node}" start \
-                >"${LOG_DIR}/nodes/${dpath_fbm}-node-${node}.log" 2>&1 </dev/null &
+                >"${LOG_DIR}/nodes/${dpath_fbm//\//_}-node-${node}.log" 2>&1 </dev/null &
             echo "$! ${dpath_fbm}/node-${node}" >>"$NODE_PIDS_FILE"
             log "Started ${dpath_fbm}/node-${node} (PGID $!)"
         done
@@ -271,10 +278,11 @@ cmd_fit() {
         fit_fbm_lane "$lane" &
         pids+=($!)
     done
-    fit_baseline_lane dpmost &
-    pids+=($!)
-    fit_baseline_lane leaspy &
-    pids+=($!)
+    local model
+    for model in $BASELINES; do
+        fit_baseline_lane "$model" &
+        pids+=($!)
+    done
     wait "${pids[@]}"
     log "All lanes done"
 }

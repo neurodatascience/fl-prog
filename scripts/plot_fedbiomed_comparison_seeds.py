@@ -6,7 +6,8 @@ Datasets (``--dataset``):
 
 - ``adni`` (``run_adni_seeds.sh``): splits ``iid`` (Fed-BioMed federated and
   centralized, DPMoSt, Leaspy), ``noniid_site`` and ``noniid_diag`` (Fed-BioMed
-  federated).
+  federated). ``adni_raw``, ``adni_raw_icv``, ``adni_raw_reg``: same, for the other
+  ``DATA_VARIANT`` values.
 - ``synthetic`` (``run_synthetic_seeds.sh``): splits
   ``overlap100`` (Fed-BioMed federated and centralized, DPMoSt, Leaspy) and the other
   site splits in ``SYNTHETIC_CONDITION_LABELS`` (Fed-BioMed federated). Ground-truth
@@ -68,6 +69,8 @@ from fl_prog.results import (
     true_params_by_subject,
 )
 from fl_prog.utils.constants import (
+    ADNI_DATASET_DEFAULT,
+    ADNI_DATASETS,
     CLICK_CONTEXT_SETTINGS,
     SYNTHETIC_CONDITION_LABELS,
     Setup,
@@ -107,7 +110,8 @@ class DatasetSpec:
 
     @property
     def pattern_tag(self) -> re.Pattern:
-        return re.compile(rf"^{self.tag_prefix}_(?P<split>.+?)_s(?P<seed>\d+)_")
+        splits = "|".join(sorted(set(self.condition_splits.values())))
+        return re.compile(rf"^{self.tag_prefix}_(?P<split>{splits})_s(?P<seed>\d+)_")
 
 
 DATASETS = {
@@ -154,6 +158,10 @@ DATASETS = {
 DATASETS["synthetic_adnilike"] = dataclasses.replace(
     DATASETS["synthetic"], tag_prefix="synth_adnilike"
 )
+# raw ADNI variants: same conditions as "adni"
+for _dataset in ADNI_DATASETS:
+    if _dataset != ADNI_DATASET_DEFAULT:
+        DATASETS[_dataset] = dataclasses.replace(DATASETS["adni"], tag_prefix=_dataset)
 DEFAULT_DATASET = "adni"
 CONDITION_GROUND_TRUTH = "ground-truth"
 LABEL_GROUND_TRUTH = "Ground truth"

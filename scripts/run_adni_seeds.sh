@@ -46,6 +46,7 @@ CONFIG="${DPATH_CONFIGS}/config.json"
 ADNI_MERGE="/data/origami/nikhil/datasets/adni/derivatives/idp/experiment_data/ADNIMERGE.csv"
 
 # data variant -> "IDP file|covariate config (empty: no adjustment)|scaling config"
+# (keep the names in sync with ADNI_DATASETS in fl_prog/utils/constants.py)
 declare -A DATA_VARIANTS=(
     [harmonized]="${IDPS_HARMONIZED}||${DPATH_CONFIGS}/scaling-scaled_CN50_min.json"
     [raw]="${IDPS_RAW}||${DPATH_CONFIGS}/scaling-scaled_CN50_min.json"
@@ -337,7 +338,7 @@ cmd_forecast() {
 
 cmd_summarize() {
     run python "${SCRIPTS_DIR}/collect_seed_metrics.py" \
-        --results-dir "${RESULTS_DIR}/${FL_PROG_DATE}"
+        --results-dir "${RESULTS_DIR}/${FL_PROG_DATE}" --dataset "adni_${DATA_VARIANT}"
 }
 
 # ===== main =====

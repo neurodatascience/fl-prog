@@ -27,8 +27,8 @@ DEFAULT_NON_IID_STRATEGY = NonIIDStrategy.SITE
 COL_SUBJECT_ADNIMERGE = "RID"
 COL_SESSION_ADNIMERGE = "VISCODE"
 COL_SITE_ADNIMERGE = "SITE"
-COL_AGE_ADNIMERGE = "AGE"
 COL_GROUP_ADNIMERGE = "DX_bl"
+COL_MONTHS_ADNIMERGE = "M"
 
 COL_GROUP = "group"
 
@@ -102,118 +102,69 @@ def _add_adnimerge_measures(
     return df_merged
 
 
-def _add_adni_age_column(
-    df_idp: pd.DataFrame,
-    fpath_adni_merge: Path | None,
-    col_subject_original: str,
+def _get_earliest_values(
+    df: pd.DataFrame, col_subject: str, col_time: str, cols: list[str], label: str
 ) -> pd.DataFrame:
+    """Return the earliest non-missing value of each column in ``cols`` per subject.
+
+    The result is indexed by normalized subject ID. Raises an error if a column is
+    missing from ``df``; ``label`` names the source file in that error.
     """
-    Add biological AGE from ADNIMERGE to the FreeSurfer dataframe.
-
-    ADNIMERGE.AGE is constant across longitudinal rows for the same RID, so it is
-    treated as baseline chronological age and copied directly.
-    """
-    if fpath_adni_merge is None:
-        raise ValueError(
-            "AGE requires ADNIMERGE. Pass --adni-merge or set ADNI_MERGE_FILE."
-        )
-
-    df_adnimerge = pd.read_csv(
-        fpath_adni_merge, dtype={COL_SUBJECT_ADNIMERGE: str}, low_memory=False
-    )
-
-    required_cols = {COL_SUBJECT_ADNIMERGE, COL_AGE_ADNIMERGE}
-    missing_cols = required_cols - set(df_adnimerge.columns)
+    missing_cols = sorted(set(cols) - set(df.columns))
     if missing_cols:
-        raise ValueError(
-            f"{fpath_adni_merge} is missing columns: {sorted(missing_cols)}"
-        )
-
-    df_age = df_adnimerge[[COL_SUBJECT_ADNIMERGE, COL_AGE_ADNIMERGE]].copy()
-    df_age[COL_SUBJECT_ADNIMERGE] = df_age[COL_SUBJECT_ADNIMERGE].map(
-        _normalize_adni_rid
-    )
-    df_age[COL_AGE_ADNIMERGE] = pd.to_numeric(
-        df_age[COL_AGE_ADNIMERGE], errors="coerce"
-    )
-
-    # ADNIMERGE has repeated rows per RID. AGE should be constant within RID.
-    age_nunique = (
-        df_age.dropna().groupby(COL_SUBJECT_ADNIMERGE)[COL_AGE_ADNIMERGE].nunique()
-    )
-    inconsistent_rids = age_nunique[age_nunique > 1].index.tolist()
-    if inconsistent_rids:
-        print(
-            "Warning: some RID values have multiple AGE values in ADNIMERGE. "
-            f"Using the first non-missing AGE. Example RIDs: {inconsistent_rids[:10]}"
-        )
-
-    age_by_rid = (
-        df_age.dropna(subset=[COL_SUBJECT_ADNIMERGE, COL_AGE_ADNIMERGE])
-        .drop_duplicates(subset=[COL_SUBJECT_ADNIMERGE])
-        .set_index(COL_SUBJECT_ADNIMERGE)[COL_AGE_ADNIMERGE]
-    )
-
-    index_names = df_idp.index.names
-    df = df_idp.reset_index()
-
-    if col_subject_original not in df.columns:
-        raise ValueError(
-            f"Expected subject column/index level {col_subject_original!r} "
-            "in FreeSurfer dataframe."
-        )
-
-    df[COL_AGE_ADNIMERGE] = (
-        df[col_subject_original].map(_normalize_adni_rid).map(age_by_rid)
-    )
-
-    n_missing = int(df[COL_AGE_ADNIMERGE].isna().sum())
-    if n_missing:
-        print(
-            f"Warning: {n_missing} rows have missing {COL_AGE_ADNIMERGE} after ADNIMERGE join."
-        )
-
-    return df.set_index(index_names)
+        raise ValueError(f"{label} is missing covariate columns: {missing_cols}")
+    df = df.sort_values(col_time)
+    subjects = df[col_subject].map(_normalize_adni_rid)
+    return df[cols].groupby(subjects).first()
 
 
 def _add_covariate_columns(
     df_idp: pd.DataFrame,
-    fpath_idps: Path,
     covariates: dict[str, dict[str, Any]],
+    df_idp_source: pd.DataFrame,
+    df_adnimerge: pd.DataFrame | None,
     col_subject_original: str,
-    col_session_original: str,
-    session_timepoint_map: dict[str, float],
 ) -> pd.DataFrame:
-    """Add one column per entry of ``covariates``, taken from the IDP file.
+    """Add one column per entry of ``covariates`` to ``df_idp``.
 
-    ``covariates`` maps each output column name to ``{"column": <IDP column>}`` and
-    an optional ``"map"`` of raw values to numbers, e.g. ``{"F": 0, "M": 1}``. Each
-    subject gets the value from their earliest visit where it is not missing.
+    ``covariates`` maps each output column name to a spec like
+    ``{"source": "adnimerge", "column": "PTGENDER", "map": {"Female": 0, "Male": 1}}``.
+    ``source`` is ``"idp"`` (read from ``df_idp_source``) or ``"adnimerge"``, and
+    ``map`` is optional. Each subject gets the value from their earliest visit where
+    it is not missing.
     """
-    cols_source = [spec["column"] for spec in covariates.values()]
-    try:
-        df_source = get_df_idp(
-            fpath_idps,
-            False,
-            col_subject_original,
-            col_session_original,
-            session_timepoint_map,
-            cols_source,
-        )
-    except KeyError as exception:
-        raise ValueError(
-            f"Covariate columns {cols_source} not all found in {fpath_idps}"
-        ) from exception
-    df_source = df_source.reset_index().sort_values(COL_TIMEPOINT)
+    cols_by_source = {"idp": [], "adnimerge": []}
+    for col_out, spec in covariates.items():
+        if spec["source"] not in cols_by_source:
+            raise ValueError(f"Invalid source for covariate {col_out}: {spec}")
+        cols_by_source[spec["source"]].append(spec["column"])
 
-    subjects = df_idp.index.get_level_values(col_subject_original)
+    earliest_by_source = {}
+    if cols_by_source["idp"]:
+        earliest_by_source["idp"] = _get_earliest_values(
+            df_idp_source.reset_index(),
+            col_subject_original,
+            COL_TIMEPOINT,
+            cols_by_source["idp"],
+            "IDP file",
+        )
+    if cols_by_source["adnimerge"]:
+        if df_adnimerge is None:
+            raise ValueError("ADNIMERGE covariates require --adni-merge")
+        earliest_by_source["adnimerge"] = _get_earliest_values(
+            df_adnimerge,
+            COL_SUBJECT_ADNIMERGE,
+            COL_MONTHS_ADNIMERGE,
+            cols_by_source["adnimerge"],
+            "ADNIMERGE",
+        )
+
+    subjects = df_idp.index.get_level_values(col_subject_original).map(
+        _normalize_adni_rid
+    )
     for col_out, spec in covariates.items():
         col_source = spec["column"]
-        values = (
-            df_source.dropna(subset=[col_source])
-            .groupby(col_subject_original)[col_source]
-            .first()
-        )
+        values = earliest_by_source[spec["source"]][col_source].dropna()
         if "map" in spec:
             unmapped = set(values) - set(spec["map"])
             if unmapped:
@@ -360,20 +311,21 @@ def get_adni_data(
             measures_adnimerge + [COL_GROUP_ADNIMERGE],
         )
         df_idp = df_idp.rename(columns={COL_GROUP_ADNIMERGE: COL_GROUP})
-    # Add biological AGE information
-    df_idp = _add_adni_age_column(
-        df_idp=df_idp,
-        fpath_adni_merge=fpath_adni_merge,
-        col_subject_original=col_subject_original,
-    )
     if covariates:
-        df_idp = _add_covariate_columns(
-            df_idp,
+        # Reread the IDP file: df_idp only has the measure columns.
+        df_idp_source = get_df_idp(
             fpath_idps,
-            covariates,
+            False,
             col_subject_original,
             col_session_original,
             session_timepoint_map,
+        )
+        df_idp = _add_covariate_columns(
+            df_idp,
+            covariates,
+            df_idp_source,
+            df_adnimerge,
+            col_subject_original,
         )
 
     if not iid:
@@ -402,10 +354,11 @@ def get_adni_data(
     else:
         site_map = None
 
+    cols_covariate = sorted(covariates)
     cols_biomarkers = list(
         set(df_idp.columns)
-        - {COL_SUBJECT, COL_TIMEPOINT, COL_AGE_ADNIMERGE, COL_GROUP, COL_ADAPTATION}
-        - set(covariates)
+        - {COL_SUBJECT, COL_TIMEPOINT, COL_GROUP, COL_ADAPTATION}
+        - set(cols_covariate)
     )
     df_idp = df_idp.dropna(axis="index", subset=cols_biomarkers, how="all")
 
@@ -452,12 +405,11 @@ def get_adni_data(
         "col_subject": col_subject_original,
         "col_subject_index": COL_SUBJECT,
         "col_timepoint": COL_TIMEPOINT,
-        "col_age": COL_AGE_ADNIMERGE,
         "cols_biomarker": sorted(
             cols_biomarkers,
         ),
         "col_group": COL_GROUP,
-        "cols_covariate": sorted(covariates),
+        "cols_covariate": cols_covariate,
     }
 
     json_data["subjects_by_node"] = subjects_by_node

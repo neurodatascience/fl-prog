@@ -211,9 +211,9 @@ def average_over_biomarkers(df_metrics: pd.DataFrame) -> pd.DataFrame:
 
 def get_midpoint_offset(param_true: ModelParams, param_estimated: ModelParams) -> float:
     """Offset of the estimated disease-time axis relative to the true one, as the
-    mean difference between estimated and true biomarker midpoints (x0)."""
+    median difference between estimated and true biomarker midpoints (x0)."""
     return float(
-        np.mean(
+        np.median(
             np.asarray(param_estimated.x0_values, dtype=float)
             - np.asarray(param_true.x0_values, dtype=float)
         )

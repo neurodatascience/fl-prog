@@ -303,7 +303,7 @@ def _rescale_time(fitted_model: FittedModel, time_scale: float) -> FittedModel:
 
 def _get_time_offset(json_results: dict, setup: str) -> float:
     """Offset (model units) of the estimated disease-time axis relative to the true
-    one: mean difference between estimated and true biomarker midpoints (x0), as
+    one: median difference between estimated and true biomarker midpoints (x0), as
     in the "_shifted" recovery metrics of get_metrics.py."""
     json_data = load_json_data(json_results)
     subjects_by_node = json_data["subjects_by_node"]
@@ -355,7 +355,7 @@ def load_fitted_model(
 
     With ``align_translation`` (needs true parameters), the arbitrary origin of the
     estimated disease-time axis is moved so that the estimated biomarker midpoints
-    are centered on the true ones (mean difference 0; the time scale is not
+    are centered on the true ones (median difference 0; the time scale is not
     changed)."""
     json_results = load_json(fpath_json_results)
     if not json_results.get("results"):
@@ -1163,7 +1163,7 @@ def plot_fedbiomed_comparison_seeds(
     show_default=True,
     help="With a ground truth (synthetic data): shift each fitted model's "
     "disease-time axis so that its biomarker midpoints are centered on the true "
-    "ones (mean difference 0; time scale unchanged).",
+    "ones (median difference 0; time scale unchanged).",
 )
 @click.option(
     "--forecast-after",

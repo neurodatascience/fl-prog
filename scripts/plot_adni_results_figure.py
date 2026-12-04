@@ -35,7 +35,6 @@ from plot_fedbiomed_comparison_seeds import (
 )
 from plot_synthetic_results_figure import (
     CONTEXT,
-    FIGSIZE,
     FIT_METRICS,
     FONT_SCALE,
     N_YTICKS,
@@ -53,6 +52,7 @@ from fl_prog.utils.constants import CLICK_CONTEXT_SETTINGS
 from fl_prog.utils.io import DEFAULT_DPATH_RESULTS
 
 DATASET = "adni"
+FIGSIZE = (14.83, 7.5)  # 16:9 slide (13.33 x 7.5 in) plus 1.5 in of width
 DEFAULT_DPATH_RESULTS_ADNI = (
     Path(DEFAULT_DPATH_RESULTS).resolve().parents[1] / "fl-prog/results/2026_11_08"
 )

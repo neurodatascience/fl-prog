@@ -32,6 +32,7 @@ from fl_prog.metrics import (
 )
 from fl_prog.plotting import get_categorical_palette, save_fig_formats
 from fl_prog.utils.constants import (
+    ADNI_CONDITION_LABELS,
     ADNI_DATASET_DEFAULT,
     ADNI_DATASETS,
     CLICK_CONTEXT_SETTINGS,
@@ -49,9 +50,10 @@ DATASETS = [*ADNI_DATASETS, DATASET_SYNTHETIC, DATASET_SYNTHETIC_ADNILIKE]
 MODELS = {
     # ADNI
     ("fedbiomed", "iid", "centralized"): "Fed-BioMed centralized",
-    ("fedbiomed", "iid", "federated"): "Fed-BioMed IID",
-    ("fedbiomed", "noniid_site", "federated"): "Fed-BioMed non-IID (site)",
-    ("fedbiomed", "noniid_diag", "federated"): "Fed-BioMed non-IID (diag.)",
+    **{
+        ("fedbiomed", condition, "federated"): f"Fed-BioMed {label}"
+        for condition, label in ADNI_CONDITION_LABELS.items()
+    },
     ("dpmost", "iid", "centralized"): "DPMoSt",
     ("leaspy", "iid", "centralized"): "Leaspy",
     # synthetic

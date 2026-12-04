@@ -233,6 +233,99 @@ def _plot_fit(
     return set_names
 
 
+def get_trajectory_grid_shape(n_panels: int) -> tuple[int, int]:
+    """Return the rows and columns of a grid of ``n_panels`` trajectory panels."""
+    n_rows = -(-n_panels // MAX_TRAJECTORY_PANELS_PER_ROW)
+    return n_rows, -(-n_panels // n_rows)
+
+
+def wrap_plus(title: str) -> str:
+    """Start a new line before each " + " in ``title``."""
+    return title.replace(" + ", "\n+ ")
+
+
+def draw_trajectory_grid(subfig, trajectories, format_title=wrap_plus):
+    """Draw the group trajectory panels in a grid on ``subfig``, with titles
+    passed through ``format_title``.
+
+    The legend goes in the first empty grid slot, or to the right of the grid.
+    """
+    n_panels = len(trajectories.panels)
+    n_rows, n_cols = get_trajectory_grid_shape(n_panels)
+    axes_grid = subfig.subplots(n_rows, n_cols, sharex=True, sharey=True, squeeze=False)
+    axes = list(axes_grid.flat[:n_panels])
+    draw_group_trajectories(
+        axes,
+        trajectories,
+        linewidth=1,
+        linewidth_mean=2.5,
+        title_fontsize=plt.rcParams["axes.titlesize"],
+    )
+    ylabel = axes[0].get_ylabel()
+    for i_panel, ax in enumerate(axes):
+        ax.title.set_text(format_title(ax.get_title()))
+        ax.set_ylabel(ylabel if i_panel % n_cols == 0 else "")
+        # x labels on the lowest panel of each column
+        if i_panel + n_cols < n_panels:
+            ax.set_xlabel("")
+        else:
+            ax.set_xlabel("Months")
+            ax.tick_params(labelbottom=True)
+    handles, labels = get_group_trajectories_legend(trajectories, linewidth=2)
+    legend_kwargs = {
+        "handlelength": 1.5,
+        "labelspacing": 0.25,
+        "fontsize": "small",
+        "frameon": False,
+    }
+    axes_empty = axes_grid.flat[n_panels:]
+    for ax in axes_empty:
+        ax.axis("off")
+    if len(axes_empty):
+        legend = axes_empty[0].legend(
+            handles, labels, loc="center left", **legend_kwargs
+        )
+    else:
+        legend = subfig.legend(
+            handles, labels, loc="outside right center", **legend_kwargs
+        )
+    for text in legend.get_texts():
+        if text.get_text() in LEGEND_HEADERS:
+            text.set_fontweight("bold")
+
+
+def add_models_legend(subfig, models: dict, palette: dict, set_names: list[str]):
+    """Add a legend below ``subfig``: models in the first rows, set shades in the
+    last row."""
+    handles_sets, labels_sets = get_fit_legend(set_names)
+    handles_models = [
+        Patch(facecolor=palette[model], edgecolor="0.25") for model in models
+    ]
+    labels_models = list(models.values())
+    n_cols = len(labels_sets)
+    rows = [
+        (handles_models[i : i + n_cols], labels_models[i : i + n_cols])
+        for i in range(0, len(labels_models), n_cols)
+    ] + [(handles_sets, labels_sets)]
+    handles, labels = [], []
+    for handles_row, labels_row in rows:
+        n_blank = n_cols - len(labels_row)
+        handles += handles_row + [Patch(visible=False)] * n_blank
+        labels += labels_row + [""] * n_blank
+    handles, labels, n_cols = legend_row_major(handles, labels, n_rows=len(rows))
+    legend = subfig.legend(
+        handles,
+        labels,
+        loc="outside lower center",
+        ncols=n_cols,
+        fontsize="small",
+        handlelength=1,
+        columnspacing=1,
+        frameon=False,
+    )
+    _thin_legend_patches(legend)
+
+
 def _plot_recovery(
     ax_relative, axes_months, df_recovery: pd.DataFrame, palette, models=MODELS
 ):
@@ -424,60 +517,16 @@ def plot_synthetic_results_figure(
     # figure
     models = get_models(spec)
     palette = dict(zip(models, get_categorical_palette(list(models)).values()))
-    n_panels = len(trajectories.panels)
-    n_rows_top = -(-n_panels // MAX_TRAJECTORY_PANELS_PER_ROW)
-    n_cols_top = -(-n_panels // n_rows_top)
-    height_top = n_rows_top * TRAJECTORY_ROW_HEIGHT
+    height_top = get_trajectory_grid_shape(len(trajectories.panels))[0] * (
+        TRAJECTORY_ROW_HEIGHT
+    )
     fig = plt.figure(
         figsize=(FIG_WIDTH, height_top + BOTTOM_HEIGHT), layout="constrained"
     )
     subfig_top, subfig_bottom = fig.subfigures(
         2, 1, height_ratios=[height_top, BOTTOM_HEIGHT]
     )
-    axes_grid = subfig_top.subplots(
-        n_rows_top, n_cols_top, sharex=True, sharey=True, squeeze=False
-    )
-    axes_top = list(axes_grid.flat[:n_panels])
-    draw_group_trajectories(
-        axes_top,
-        trajectories,
-        linewidth=1,
-        linewidth_mean=2.5,
-        title_fontsize=plt.rcParams["axes.titlesize"],
-    )
-    ylabel = axes_top[0].get_ylabel()
-    for i_panel, ax in enumerate(axes_top):
-        # long condition labels don't fit on one line
-        ax.title.set_text(ax.get_title().replace(" + ", "\n+ "))
-        ax.set_ylabel(ylabel if i_panel % n_cols_top == 0 else "")
-        # x labels on the lowest panel of each column
-        if i_panel + n_cols_top < n_panels:
-            ax.set_xlabel("")
-        else:
-            ax.set_xlabel("Months")
-            ax.tick_params(labelbottom=True)
-    handles, labels = get_group_trajectories_legend(trajectories, linewidth=2)
-    legend_kwargs = {
-        "handlelength": 1.5,
-        "labelspacing": 0.25,
-        "fontsize": "small",
-        "frameon": False,
-    }
-    axes_empty = axes_grid.flat[n_panels:]
-    for ax in axes_empty:
-        ax.axis("off")
-    if len(axes_empty):
-        # in the first empty slot of the grid
-        legend = axes_empty[0].legend(
-            handles, labels, loc="center left", **legend_kwargs
-        )
-    else:
-        legend = subfig_top.legend(
-            handles, labels, loc="outside right center", **legend_kwargs
-        )
-    for text in legend.get_texts():
-        if text.get_text() in LEGEND_HEADERS:
-            text.set_fontweight("bold")
+    draw_trajectory_grid(subfig_top, trajectories)
 
     n_fit = len(FIT_METRICS)
     axes_bottom = subfig_bottom.subplots(
@@ -506,34 +555,7 @@ def plot_synthetic_results_figure(
         ax.yaxis.set_major_locator(MaxNLocator(nbins=N_YTICKS))
         ax.title.set_fontsize("medium")
 
-    # shared legend: models in the first rows, set shades in the last row
-    handles_sets, labels_sets = get_fit_legend(set_names)
-    handles_models = [
-        Patch(facecolor=palette[model], edgecolor="0.25") for model in models
-    ]
-    labels_models = list(models.values())
-    n_cols = len(labels_sets)
-    rows = [
-        (handles_models[i : i + n_cols], labels_models[i : i + n_cols])
-        for i in range(0, len(labels_models), n_cols)
-    ] + [(handles_sets, labels_sets)]
-    handles, labels = [], []
-    for handles_row, labels_row in rows:
-        n_blank = n_cols - len(labels_row)
-        handles += handles_row + [Patch(visible=False)] * n_blank
-        labels += labels_row + [""] * n_blank
-    handles, labels, n_cols = legend_row_major(handles, labels, n_rows=len(rows))
-    legend = subfig_bottom.legend(
-        handles,
-        labels,
-        loc="outside lower center",
-        ncols=n_cols,
-        fontsize="small",
-        handlelength=1,
-        columnspacing=1,
-        frameon=False,
-    )
-    _thin_legend_patches(legend)
+    add_models_legend(subfig_bottom, models, palette, set_names)
     sns.despine(fig)
 
     save_fig_formats(fig, dpath_out / f"results_figure{suffix}", bbox_inches=None)

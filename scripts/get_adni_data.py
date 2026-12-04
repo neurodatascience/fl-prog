@@ -1,9 +1,10 @@
 #!/usr/bin/env python
 
 import enum
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import click
 import numpy as np
@@ -18,6 +19,15 @@ from fl_prog.utils.io import DEFAULT_DPATH_DATA, get_dpath_latest, load_json, sa
 class NonIIDStrategy(enum.Enum):
     SITE = "site"
     DIAGNOSIS = "diagnosis"
+
+
+# --site spec for a site with every diagnosis group
+SITE_SPEC_ALL = "all"
+
+
+class SiteSpec(NamedTuple):
+    groups: list[str] | None  # None: every group
+    fraction: float | None  # share of each group taken first, if set
 
 
 DEFAULT_N_SITES = 5
@@ -78,6 +88,96 @@ def _split_participants_into_sites(
         participant_ids_split.append(participant_ids[idx_test])
 
     return participant_ids_split
+
+
+def _parse_site_spec(spec: str) -> SiteSpec:
+    """Parse a --site spec: ``GROUP[+GROUP...][@FRAC]`` or ``all[@FRAC]``."""
+    groups_str, sep, fraction_str = spec.partition("@")
+    fraction = None
+    if sep:
+        try:
+            fraction = float(Fraction(fraction_str.strip()))
+        except ValueError as exception:
+            raise ValueError(
+                f"Invalid fraction {fraction_str!r} in site spec {spec!r}"
+            ) from exception
+        if not 0 < fraction < 1:
+            raise ValueError(f"Fraction in site spec {spec!r} must be in (0, 1)")
+    groups_str = groups_str.strip()
+    if groups_str == SITE_SPEC_ALL:
+        return SiteSpec(groups=None, fraction=fraction)
+    groups = [group.strip() for group in groups_str.split("+")]
+    if not all(groups) or len(set(groups)) != len(groups):
+        raise ValueError(f"Invalid groups in site spec {spec!r}")
+    return SiteSpec(groups=groups, fraction=fraction)
+
+
+def _split_participants_by_groups(
+    participant_ids: Sequence[str],
+    group_map: dict[str, str],
+    adaptation_map: dict[str, bool],
+    site_specs: Sequence[SiteSpec],
+) -> list[np.ndarray]:
+    """Split shuffled ``participant_ids`` into sites by diagnosis group.
+
+    With no ``site_specs``, each group gets its own site, in sorted group order.
+    Within each group, a site with a fraction takes that share of the group first.
+    The rest of the group is split evenly among the other sites with that group.
+    Both steps are done separately for adaptation and other subjects, so that
+    adaptation subjects are spread evenly too.
+
+    Returns the participant IDs of each site, in input order.
+    """
+    participant_ids = np.asarray(participant_ids)
+    groups = np.array([group_map[pid] for pid in participant_ids])
+    is_adaptation = np.array(
+        [adaptation_map.get(pid, False) for pid in participant_ids]
+    )
+    all_groups = sorted(set(groups))
+    if not site_specs:
+        site_specs = [SiteSpec(groups=[group], fraction=None) for group in all_groups]
+
+    groups_per_site = [
+        all_groups if spec.groups is None else spec.groups for spec in site_specs
+    ]
+    unknown_groups = {g for gs in groups_per_site for g in gs} - set(all_groups)
+    if unknown_groups:
+        raise ValueError(
+            f"Unknown groups in site specs: {sorted(unknown_groups)}. "
+            f"Available: {all_groups}"
+        )
+
+    sites = np.full(len(participant_ids), -1, dtype=int)
+    for group in all_groups:
+        sites_with_fraction = [
+            i
+            for i, spec in enumerate(site_specs)
+            if group in groups_per_site[i] and spec.fraction is not None
+        ]
+        sites_even = [
+            i
+            for i, spec in enumerate(site_specs)
+            if group in groups_per_site[i] and spec.fraction is None
+        ]
+        for adaptation in (True, False):
+            idx = np.flatnonzero((groups == group) & (is_adaptation == adaptation))
+            for i_site in sites_with_fraction:
+                n_taken = round(site_specs[i_site].fraction * len(idx))
+                sites[idx[:n_taken]] = i_site
+                idx = idx[n_taken:]
+            if len(idx) == 0:
+                continue
+            if not sites_even:
+                raise ValueError(
+                    f"{len(idx)} subjects in group {group!r} have no site: add a site "
+                    "with this group and no fraction"
+                )
+            for i_site, idx_site in zip(
+                sites_even, np.array_split(idx, len(sites_even))
+            ):
+                sites[idx_site] = i_site
+
+    return [participant_ids[sites == i_site] for i_site in range(len(site_specs))]
 
 
 def _add_adnimerge_measures(
@@ -239,8 +339,17 @@ def get_adni_data(
     iid: bool = DEFAULT_IID,
     rng_seed: int | None = None,
     non_iid_strategy: str = DEFAULT_NON_IID_STRATEGY,
+    sites: Iterable[str] = (),
+    cross_sectional_nodes: Iterable[str] = (),
     simulation_metadata: Path | None = None,
 ):
+    sites = list(sites)
+    cross_sectional_nodes = list(cross_sectional_nodes)
+    use_groups = not iid and non_iid_strategy == NonIIDStrategy.DIAGNOSIS
+    if sites and not use_groups:
+        raise ValueError("--site is only used with --non-iid-strategy diagnosis")
+    site_specs = [_parse_site_spec(spec) for spec in sites]
+
     dpath_out = get_dpath_latest(dpath_data, use_today=True) / tag
     dpath_out.mkdir(parents=True, exist_ok=True)
 
@@ -345,8 +454,10 @@ def get_adni_data(
                 )
             case NonIIDStrategy.DIAGNOSIS:
                 site_map = (
-                    df_adnimerge.drop_duplicates([COL_SUBJECT_ADNIMERGE, "DX_bl"])
-                    .set_index(COL_SUBJECT_ADNIMERGE)["DX_bl"]
+                    df_adnimerge.drop_duplicates(
+                        [COL_SUBJECT_ADNIMERGE, COL_GROUP_ADNIMERGE]
+                    )
+                    .set_index(COL_SUBJECT_ADNIMERGE)[COL_GROUP_ADNIMERGE]
                     .to_dict()
                 )
             case _:
@@ -372,15 +483,36 @@ def get_adni_data(
     )
     rng.shuffle(participant_ids)
 
+    if use_groups:
+        if COL_ADAPTATION in df_idp.columns:
+            adaptation_map = (
+                df_idp[COL_ADAPTATION]
+                .astype(bool)
+                .groupby(level=col_subject_original)
+                .any()
+                .to_dict()
+            )
+        else:
+            adaptation_map = {}
+        participant_ids_by_site = _split_participants_by_groups(
+            participant_ids, site_map, adaptation_map, site_specs
+        )
+    else:
+        participant_ids_by_site = _split_participants_into_sites(
+            participant_ids, n_sites, site_map=site_map, random_state=rng_seed
+        )
+
+    unknown_nodes = sorted(
+        set(cross_sectional_nodes)
+        - {str(i) for i in range(1, len(participant_ids_by_site) + 1)}
+    )
+    if unknown_nodes:
+        raise ValueError(f"Unknown cross-sectional nodes: {unknown_nodes}")
+
     node_id_map = {}
     subjects_by_node = {}
     scaling_references = {}
-    for i_site, site_participant_ids in enumerate(
-        _split_participants_into_sites(
-            participant_ids, n_sites, site_map=site_map, random_state=rng_seed
-        ),
-        start=1,
-    ):
+    for i_site, site_participant_ids in enumerate(participant_ids_by_site, start=1):
         node_id = str(i_site)
         subjects_by_node[node_id] = site_participant_ids.tolist()
         df_site = df_idp.loc[site_participant_ids]
@@ -413,6 +545,8 @@ def get_adni_data(
     }
 
     json_data["subjects_by_node"] = subjects_by_node
+    # training subjects at these nodes keep only their first visit after the split
+    json_data["cross_sectional_nodes"] = cross_sectional_nodes
     json_data["need_scaling"] = True
     json_data["scaling_references"] = scaling_references
 
@@ -463,6 +597,30 @@ def get_adni_data(
     "--non-iid-strategy",
     type=click.Choice(NonIIDStrategy, case_sensitive=False),
     default=DEFAULT_NON_IID_STRATEGY,
+)
+@click.option(
+    "--site",
+    "sites",
+    type=str,
+    multiple=True,
+    help=(
+        "One site for --non-iid-strategy diagnosis, repeated once per site. Format:"
+        f" GROUP[+GROUP...][@FRAC] or {SITE_SPEC_ALL}[@FRAC], e.g. CN+AD or"
+        f" {SITE_SPEC_ALL}@1/5. A site with @FRAC takes that share of each of its"
+        " groups. Other subjects of a group are split evenly among the sites without"
+        " @FRAC that have the group. Default: one site per group. Overrides"
+        " --n-sites."
+    ),
+)
+@click.option(
+    "--cross-sectional-node",
+    "cross_sectional_nodes",
+    type=str,
+    multiple=True,
+    help=(
+        "Node ID (1 to the number of sites) whose training subjects keep only their"
+        " first visit. Can be repeated."
+    ),
 )
 @click.option(
     "--simulation-metadata",

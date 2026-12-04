@@ -26,12 +26,12 @@ DPMOST_COL_TIMEPOINT = "time"
 # normative modelling
 COL_ADAPTATION = "adaptation"
 
-# ADNI dataset names: adni_<DATA_VARIANT> in run_adni_seeds.sh
+# ADNI dataset names: DATASET in run_adni_seeds.sh
 ADNI_DATASETS = ["adni_harmonized", "adni_raw", "adni_raw_icv", "adni_raw_reg"]
 ADNI_DATASET_DEFAULT = "adni_harmonized"
 
 # plotting
-SITE_COLORS = ["#1f3b73", "#b2182b", "#e6ab02", "#4d4d4d", "#7b3294"]
+SITE_COLORS = ["#1f3b73", "#b2182b", "#e6ab02", "#4d4d4d", "#7b3294", "#1b9e77"]
 
 # synthetic data condition (site layout) -> plot label
 SYNTHETIC_CONDITION_LABELS = {
@@ -41,6 +41,18 @@ SYNTHETIC_CONDITION_LABELS = {
     "chunks_earlylate": "0% overlap + early/late",
     "chunks_earlylate_sep": "0% overlap + separate early/late",
     "cross": "100% overlap + cross-sectional",
+}
+
+# ADNI data condition (site layout) -> plot label, in plotting order
+ADNI_CONDITION_LABELS = {
+    "iid": "Random grouping",
+    "noniid_site": "Grouped by original site",
+    "noniid_diag": "Grouped by diagnosis",
+    # diagnoses per site, separated by "/" ("All": a share of every diagnosis)
+    "diag_full": "All / CN / SMC / EMCI / LMCI / AD",
+    "diag_cnad": "CN+AD / SMC / EMCI / LMCI",
+    "diag_cnx": "CN+SMC / CN+EMCI / CN+LMCI / CN+AD",
+    "iid_cross": "Random grouping + 1 cross-sectional site",
 }
 
 

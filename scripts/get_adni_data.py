@@ -176,6 +176,58 @@ def _add_adni_age_column(
     return df.set_index(index_names)
 
 
+def _add_covariate_columns(
+    df_idp: pd.DataFrame,
+    fpath_idps: Path,
+    covariates: dict[str, dict[str, Any]],
+    col_subject_original: str,
+    col_session_original: str,
+    session_timepoint_map: dict[str, float],
+) -> pd.DataFrame:
+    """Add one column per entry of ``covariates``, taken from the IDP file.
+
+    ``covariates`` maps each output column name to ``{"column": <IDP column>}`` and
+    an optional ``"map"`` of raw values to numbers, e.g. ``{"F": 0, "M": 1}``. Each
+    subject gets the value from their earliest visit where it is not missing.
+    """
+    cols_source = [spec["column"] for spec in covariates.values()]
+    try:
+        df_source = get_df_idp(
+            fpath_idps,
+            False,
+            col_subject_original,
+            col_session_original,
+            session_timepoint_map,
+            cols_source,
+        )
+    except KeyError as exception:
+        raise ValueError(
+            f"Covariate columns {cols_source} not all found in {fpath_idps}"
+        ) from exception
+    df_source = df_source.reset_index().sort_values(COL_TIMEPOINT)
+
+    subjects = df_idp.index.get_level_values(col_subject_original)
+    for col_out, spec in covariates.items():
+        col_source = spec["column"]
+        values = (
+            df_source.dropna(subset=[col_source])
+            .groupby(col_subject_original)[col_source]
+            .first()
+        )
+        if "map" in spec:
+            unmapped = set(values) - set(spec["map"])
+            if unmapped:
+                raise ValueError(f"No mapping for {col_source} values {unmapped}")
+            values = values.map(spec["map"])
+        df_idp[col_out] = subjects.map(values).astype(float)
+
+        n_missing = int(df_idp[col_out].isna().sum())
+        if n_missing:
+            print(f"Warning: {n_missing} rows have missing {col_out}.")
+
+    return df_idp
+
+
 def _build_params_from_simulation(
     simulation_metadata: dict[str, Any],
     cols_biomarker: list[str],
@@ -261,6 +313,7 @@ def get_adni_data(
     measures: list[str] = config["measures"]
     measures_adnimerge: list[str] = config.get("measures_adnimerge", [])
     max_time: float = config.get("max_time", None)
+    covariates: dict[str, dict[str, Any]] = config.get("covariates", {})
 
     if fpath_adni_merge is not None:
         df_adnimerge = pd.read_csv(
@@ -313,6 +366,15 @@ def get_adni_data(
         fpath_adni_merge=fpath_adni_merge,
         col_subject_original=col_subject_original,
     )
+    if covariates:
+        df_idp = _add_covariate_columns(
+            df_idp,
+            fpath_idps,
+            covariates,
+            col_subject_original,
+            col_session_original,
+            session_timepoint_map,
+        )
 
     if not iid:
         if df_adnimerge is None:
@@ -343,6 +405,7 @@ def get_adni_data(
     cols_biomarkers = list(
         set(df_idp.columns)
         - {COL_SUBJECT, COL_TIMEPOINT, COL_AGE_ADNIMERGE, COL_GROUP, COL_ADAPTATION}
+        - set(covariates)
     )
     df_idp = df_idp.dropna(axis="index", subset=cols_biomarkers, how="all")
 
@@ -394,6 +457,7 @@ def get_adni_data(
             cols_biomarkers,
         ),
         "col_group": COL_GROUP,
+        "cols_covariate": sorted(covariates),
     }
 
     json_data["subjects_by_node"] = subjects_by_node

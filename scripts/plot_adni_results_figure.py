@@ -1,10 +1,12 @@
 #!/usr/bin/env python
-"""Single-slide results figure for the multi-seed ADNI run (``run_adni_seeds.sh``).
+"""Results figure for the multi-seed ADNI run (``run_adni_seeds.sh``).
 
-Top row: group trajectories of each federated condition vs the centralized fit
-(see ``plot_fedbiomed_comparison_seeds.py``). Bottom row: model fit (R² and MAE,
-train and test subjects) and estimated time shifts of one seed by condition and
-diagnosis group. Train subjects are shown lighter than test subjects.
+Top rows: group trajectories of each federated condition vs the centralized fit
+(see ``plot_fedbiomed_comparison_seeds.py``), at most 4 panels per row. Bottom:
+model fit (R² and MAE, train and test subjects) and estimated time shifts of one
+seed by condition and diagnosis group, in one row for up to 4 conditions
+(centralized included), otherwise in two rows. Train subjects are shown lighter
+than test subjects.
 
 Expects the outputs of ``collect_seed_metrics.py`` in ``<results-dir>/figures``.
 """
@@ -17,39 +19,40 @@ import click
 import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
-from matplotlib.patches import Patch
 from matplotlib.ticker import MaxNLocator
 
 # scripts directory (on sys.path when running this script)
 from plot_fedbiomed_comparison_seeds import (
     DATASETS,
     DNAME_FIGURES,
-    LEGEND_HEADERS,
-    draw_group_trajectories,
+    DatasetSpec,
     draw_time_shifts,
     find_seed_files,
     find_tag_dirs,
-    get_group_trajectories_legend,
     load_fitted_model,
     prepare_group_trajectories,
 )
 from plot_synthetic_results_figure import (
+    BOTTOM_HEIGHT,
     CONTEXT,
-    FIGSIZE,
+    FIG_WIDTH,
     FIT_METRICS,
     FONT_SCALE,
     N_YTICKS,
+    TRAJECTORY_ROW_HEIGHT,
     _plot_fit,
     _thin_legend_patches,
-    get_fit_legend,
-    legend_row_major,
+    add_models_legend,
+    draw_trajectory_grid,
+    get_models,
+    get_trajectory_grid_shape,
 )
 from scipy.stats import pearsonr
 
 from fl_prog.metrics import average_over_biomarkers
-from fl_prog.plotting import get_categorical_palette, save_fig_formats
+from fl_prog.plotting import get_categorical_palette, save_fig_formats, wrap_label
 from fl_prog.results import COL_SET_NAME, COL_SUBJECT, COL_TIME_SHIFT
-from fl_prog.utils.constants import CLICK_CONTEXT_SETTINGS
+from fl_prog.utils.constants import ADNI_CONDITION_LABELS, CLICK_CONTEXT_SETTINGS
 from fl_prog.utils.io import DEFAULT_DPATH_RESULTS
 
 DATASET = "adni"
@@ -60,27 +63,11 @@ DEFAULT_SEED_TIME_SHIFTS = 1
 FNAME_FIT = "fit_metrics-seeds-all.tsv"
 FNAME_OUT = "results_figure-adni"
 
-# model label (collect_seed_metrics.py) -> short label, in plotting order
-# (DPMoSt/Leaspy are not shown)
-MODELS = {
-    "Fed-BioMed centralized": "Centralized",
-    "Fed-BioMed IID": "Random grouping",
-    "Fed-BioMed non-IID (site)": "Grouped by original site",
-    "Fed-BioMed non-IID (diag.)": "Grouped by diagnosis",
-}
-# federated condition -> label (data split across sites)
-CONDITION_LABELS = {
-    "iid-federated": "Random grouping",
-    "noniid-site": "Grouped by original site",
-    "noniid-diag": "Grouped by diagnosis",
-}
-# time shift x-axis labels (wrapped)
-CONDITION_LABELS_WRAPPED = {
-    "iid-centralized": "Centralized",
-    "iid-federated": "Random\ngrouping",
-    "noniid-site": "Grouped by\noriginal site",
-    "noniid-diag": "Grouped by\ndiagnosis",
-}
+# conditions (centralized included) that fit next to the fit panels in one row
+MAX_CONDITIONS_ONE_ROW = 4
+# line widths (characters) of wrapped condition labels
+WIDTH_TITLE = 26
+WIDTH_TICK_LABEL = 16
 # biomarker column -> label (FreeSurfer names to plain names)
 HEMISPHERES = {"Left": "Left", "Right": "Right", "lh": "Left", "rh": "Right"}
 PATTERN_VOLUME = re.compile(r"^(?P<hemi>Left|Right)-Hippocampus$")
@@ -104,6 +91,31 @@ def get_biomarker_label(col: str) -> str:
     if match := PATTERN_THICKNESS.match(col):
         return f"{HEMISPHERES[match['hemi']]} {match['region']} cortex thickness"
     return col
+
+
+def select_conditions(spec: DatasetSpec, conditions: tuple[str, ...]) -> DatasetSpec:
+    """Keep only the federated ``conditions`` (data splits) of ``spec``, in
+    plotting order. Keep all of them if ``conditions`` is empty."""
+    if not conditions:
+        return spec
+    keep = {
+        key
+        for key, split in spec.condition_splits.items()
+        if split in conditions and key in spec.conditions_federated
+    }
+    return dataclasses.replace(
+        spec,
+        conditions_federated={
+            key: label
+            for key, label in spec.conditions_federated.items()
+            if key in keep
+        },
+        condition_splits={
+            key: split
+            for key, split in spec.condition_splits.items()
+            if key in keep or key == spec.condition_centralized
+        },
+    )
 
 
 def get_time_shift_correlations(
@@ -160,9 +172,10 @@ def plot_adni_results_figure(
     seed_time_shifts: int,
     xlim_percentile: float,
     overwrite: bool,
+    conditions: tuple[str, ...] = (),
     forecast_after: int | None = None,
 ):
-    spec = dataclasses.replace(DATASETS[DATASET], conditions_federated=CONDITION_LABELS)
+    spec = select_conditions(DATASETS[DATASET], conditions)
     dpath_figures = dpath_results / DNAME_FIGURES
     dpath_out = dpath_out or dpath_figures
     fpath_out = dpath_out / FNAME_OUT  # without extension
@@ -215,51 +228,45 @@ def plot_adni_results_figure(
         biomarker_labels={col: get_biomarker_label(col) for col in cols_biomarker},
         xlim_percentile=xlim_percentile,
     )
-    palette = dict(zip(MODELS, get_categorical_palette(list(MODELS)).values()))
-    fig = plt.figure(figsize=FIGSIZE, layout="constrained")
-    subfig_top, subfig_bottom = fig.subfigures(2, 1, height_ratios=[1.1, 1])
-
-    axes_top = subfig_top.subplots(1, len(trajectories.panels), sharex=True)
-    for ax in axes_top[1:]:
-        ax.sharey(axes_top[0])
-        ax.tick_params(labelleft=False)
-    draw_group_trajectories(
-        list(axes_top),
+    models = get_models(spec)
+    palette = dict(zip(models, get_categorical_palette(list(models)).values()))
+    one_row = len(models) <= MAX_CONDITIONS_ONE_ROW
+    height_top = get_trajectory_grid_shape(len(trajectories.panels))[0] * (
+        TRAJECTORY_ROW_HEIGHT
+    )
+    heights = [height_top] + [BOTTOM_HEIGHT] * (1 if one_row else 2)
+    fig = plt.figure(figsize=(FIG_WIDTH, sum(heights)), layout="constrained")
+    subfigs = fig.subfigures(len(heights), 1, height_ratios=heights)
+    draw_trajectory_grid(
+        subfigs[0],
         trajectories,
-        linewidth=1,
-        linewidth_mean=2.5,
-        title_fontsize=plt.rcParams["axes.titlesize"],
+        format_title=lambda title: wrap_label(title, WIDTH_TITLE),
     )
-    handles, labels = get_group_trajectories_legend(trajectories, linewidth=2)
-    legend = subfig_top.legend(
-        handles,
-        labels,
-        loc="outside right center",
-        handlelength=1.5,
-        labelspacing=0.25,
-        fontsize="small",
-        frameon=False,
-    )
-    for text in legend.get_texts():
-        if text.get_text() in LEGEND_HEADERS:
-            text.set_fontweight("bold")
 
     n_fit = len(FIT_METRICS)
-    axes_bottom = subfig_bottom.subplots(
-        1, n_fit + 1, gridspec_kw={"width_ratios": [2.2] * n_fit + [5]}
-    )
+    if one_row:
+        axes_bottom = subfigs[1].subplots(
+            1, n_fit + 1, gridspec_kw={"width_ratios": [2.2] * n_fit + [5]}
+        )
+        axes_fit, ax_time_shifts = axes_bottom[:n_fit], axes_bottom[-1]
+    else:
+        axes_fit = subfigs[1].subplots(1, n_fit)
+        ax_time_shifts = subfigs[2].subplots()
+        axes_bottom = [*axes_fit, ax_time_shifts]
     set_names = _plot_fit(
-        axes_bottom[:n_fit],
+        axes_fit,
         df_fit,
         palette,
-        models=MODELS,
+        models=models,
         forecast_after=forecast_after,
     )
-    ax_time_shifts = axes_bottom[-1]
     (group_handles, group_labels), _ = draw_time_shifts(
         ax_time_shifts,
         df_subject,
-        CONDITION_LABELS_WRAPPED,
+        {
+            condition: wrap_label(label, WIDTH_TICK_LABEL)
+            for condition, label in spec.condition_labels.items()
+        },
         light_set=TIME_SHIFTS_LIGHT_SET,
         title=TIME_SHIFTS_TITLE,
     )
@@ -280,24 +287,7 @@ def plot_adni_results_figure(
         ax.yaxis.set_major_locator(MaxNLocator(nbins=N_YTICKS))
         ax.title.set_fontsize("medium")
 
-    # shared legend: models, then train/test shading
-    handles_sets, labels_sets = get_fit_legend(set_names)
-    handles = [
-        Patch(facecolor=palette[model], edgecolor="0.25") for model in MODELS
-    ] + handles_sets
-    labels = list(MODELS.values()) + labels_sets
-    handles, labels, n_cols = legend_row_major(handles, labels, n_rows=2)
-    legend = subfig_bottom.legend(
-        handles,
-        labels,
-        loc="outside lower center",
-        ncols=n_cols,
-        fontsize="small",
-        handlelength=1,
-        columnspacing=1,
-        frameon=False,
-    )
-    _thin_legend_patches(legend)
+    add_models_legend(subfigs[-1], models, palette, set_names)
     sns.despine(fig)
 
     save_fig_formats(fig, fpath_out, bbox_inches=None)
@@ -336,6 +326,13 @@ def plot_adni_results_figure(
     "shifted visit times.",
 )
 @click.option("--overwrite", is_flag=True, help="Overwrite an existing figure.")
+@click.option(
+    "--condition",
+    "conditions",
+    type=click.Choice(list(ADNI_CONDITION_LABELS)),
+    multiple=True,
+    help="Federated condition to show (repeatable). Default: all.",
+)
 @click.option(
     "--forecast-after",
     type=click.IntRange(min=1),

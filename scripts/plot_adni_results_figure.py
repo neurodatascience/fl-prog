@@ -65,6 +65,10 @@ FNAME_OUT = "results_figure-adni"
 
 # conditions (centralized included) that fit next to the fit panels in one row
 MAX_CONDITIONS_ONE_ROW = 4
+# row heights (inches) when the fit and time shift panels are in separate rows
+# (the time shift row also holds the shared legend)
+FIT_ROW_HEIGHT = 3.0
+TIME_SHIFTS_ROW_HEIGHT = 5.0
 # line widths (characters) of wrapped condition labels
 WIDTH_TITLE = 26
 WIDTH_TICK_LABEL = 16
@@ -234,7 +238,9 @@ def plot_adni_results_figure(
     height_top = get_trajectory_grid_shape(len(trajectories.panels))[0] * (
         TRAJECTORY_ROW_HEIGHT
     )
-    heights = [height_top] + [BOTTOM_HEIGHT] * (1 if one_row else 2)
+    heights = [height_top] + (
+        [BOTTOM_HEIGHT] if one_row else [FIT_ROW_HEIGHT, TIME_SHIFTS_ROW_HEIGHT]
+    )
     fig = plt.figure(figsize=(FIG_WIDTH, sum(heights)), layout="constrained")
     subfigs = fig.subfigures(len(heights), 1, height_ratios=heights)
     draw_trajectory_grid(

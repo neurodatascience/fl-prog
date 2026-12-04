@@ -27,7 +27,7 @@ DPMOST_COL_TIMEPOINT = "time"
 COL_ADAPTATION = "adaptation"
 
 # plotting
-SITE_COLORS = ["#1f3b73", "#b2182b", "#e6ab02", "#4d4d4d", "#7b3294"]
+SITE_COLORS = ["#1f3b73", "#b2182b", "#e6ab02", "#4d4d4d", "#7b3294", "#1b9e77"]
 
 # synthetic data condition (site layout) -> plot label
 SYNTHETIC_CONDITION_LABELS = {
@@ -37,6 +37,18 @@ SYNTHETIC_CONDITION_LABELS = {
     "chunks_earlylate": "0% overlap + early/late",
     "chunks_earlylate_sep": "0% overlap + separate early/late",
     "cross": "100% overlap + cross-sectional",
+}
+
+# ADNI data condition (site layout) -> plot label, in plotting order
+ADNI_CONDITION_LABELS = {
+    "iid": "Random grouping",
+    "noniid_site": "Grouped by original site",
+    "noniid_diag": "Grouped by diagnosis",
+    # diagnoses per site, separated by "/" ("All": a share of every diagnosis)
+    "diag_full": "All / CN / SMC / EMCI / LMCI / AD",
+    "diag_cnad": "CN+AD / SMC / EMCI / LMCI",
+    "diag_cnx": "CN+SMC / CN+EMCI / CN+LMCI / CN+AD",
+    "iid_cross": "Random grouping + 1 cross-sectional site",
 }
 
 

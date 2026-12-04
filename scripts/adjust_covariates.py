@@ -42,6 +42,18 @@ def _check_no_leakage(
             )
 
 
+def _get_required_columns(steps: list[dict]) -> set[str]:
+    """Return the data columns that ``steps`` read, other than the biomarkers."""
+    cols = set()
+    for step in steps:
+        cols.update(step.get("covariates", []))
+        if "covariate" in step:
+            cols.add(step["covariate"])
+    if COL_AGE_AT_VISIT in cols:
+        cols = (cols - {COL_AGE_AT_VISIT}) | {COL_AGE}
+    return cols
+
+
 def adjust_covariates(tag: str, dpath_data: Path, fpath_config: Path):
     """Adjust the biomarkers of ``tag`` for covariates and save them under a new tag.
 
@@ -70,6 +82,13 @@ def adjust_covariates(tag: str, dpath_data: Path, fpath_config: Path):
         for fname in fnames
     }
     _check_no_leakage(dfs, references, json_data["do_not_merge"], col_subject)
+    for fname, df in dfs.items():
+        missing_cols = _get_required_columns(steps) - set(df.columns)
+        if missing_cols:
+            raise RuntimeError(
+                f"{fname} has no column {sorted(missing_cols)}. Add them to the "
+                "covariates of the get_adni_data.py config and rerun it."
+            )
 
     use_age_at_visit = any(
         COL_AGE_AT_VISIT in step.get("covariates", []) for step in steps
@@ -125,7 +144,10 @@ def adjust_covariates(tag: str, dpath_data: Path, fpath_config: Path):
     json_new["covariate_adjustment"] = {
         "source_tag": tag,
         "config": config,
-        "params_by_step": params_by_step,
+        "params_by_step": [
+            {_rename(fname): params for fname, params in params_by_reference.items()}
+            for params_by_reference in params_by_step
+        ],
     }
     fpath_json_new = dpath_new / f"{tag_new}.json"
     save_json(fpath_json_new, json_new)

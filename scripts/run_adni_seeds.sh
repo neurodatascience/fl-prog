@@ -12,7 +12,11 @@
 #
 # All runs write to results/<FL_PROG_DATE>/<tag>/.
 #
-# Environment overrides: SEEDS, FL_PROG_DATE, RESULTS_DIR, LOG_DIR, MAX_USER_THREADS,
+# DATA_VARIANT picks the input data (see DATA_VARIANTS): normative-model z-scores
+# ("harmonized") or raw FreeSurfer values, with or without covariate adjustment.
+#
+# Environment overrides: DATA_VARIANT, SCALING_CONFIG, SEEDS, FL_PROG_DATE, RESULTS_DIR,
+# LOG_DIR, MAX_USER_THREADS,
 # FBM_EXTRA_ARGS / DPMOST_EXTRA_ARGS / LEASPY_EXTRA_ARGS (e.g. for smoke tests),
 # N_TIMEPOINTS, FORECAST_AFTER, FORECAST_JOBS, FORECAST_THREADS, FORECAST_EXTRA_ARGS
 
@@ -29,16 +33,33 @@ TEST_FRACTION=0.1
 TEST_PCT=10
 export FL_PROG_DATE=${FL_PROG_DATE:-$(date +%Y_%m_%d)}
 RESULTS_DIR=${RESULTS_DIR:-"${ROOT_DIR}/results"}
-LOG_DIR=${LOG_DIR:-"${RESULTS_DIR}/${FL_PROG_DATE}/logs-adni"}
+DATA_VARIANT=${DATA_VARIANT:-harmonized}
+LOG_DIR=${LOG_DIR:-"${RESULTS_DIR}/${FL_PROG_DATE}/logs-adni_${DATA_VARIANT}"}
 NODE_PIDS_FILE="${LOG_DIR}/node_pids.txt"
 MAX_USER_THREADS=${MAX_USER_THREADS:-3000}
 NICE="nice -n 10"
 
-IDPS="${ROOT_DIR}/data/_harmonized_data/ADNI_freesurfer7p1p1-forSantiago.csv-10-CN-0.5-3791-HBR_Sb_ct_DK_lifespan_79K_100sites-HBR_Sb_sa_lifespan_DK_46K_59sites-HBR_Sb_sc_lifespan_79K_100sites/harmonized.csv"
-CONFIG="${ROOT_DIR}/data/_Marco_data/raw/config.json"
-SCALING_CONFIG="${ROOT_DIR}/data/_Marco_data/raw/scaling-scaled_CN50_min.json"
+DPATH_CONFIGS="${ROOT_DIR}/data/_Marco_data/raw"
+IDPS_HARMONIZED="${ROOT_DIR}/data/_harmonized_data/ADNI_freesurfer7p1p1-forSantiago.csv-10-CN-0.5-3791-HBR_Sb_ct_DK_lifespan_79K_100sites-HBR_Sb_sa_lifespan_DK_46K_59sites-HBR_Sb_sc_lifespan_79K_100sites/harmonized.csv"
+IDPS_RAW="${DPATH_CONFIGS}/ADNI_freesurfer7p1p1-forSantiago.csv"
+CONFIG="${DPATH_CONFIGS}/config.json"
 ADNI_MERGE="/data/origami/nikhil/datasets/adni/derivatives/idp/experiment_data/ADNIMERGE.csv"
-SCALING_SUFFIX="_scaled_CN50_min"
+
+# data variant -> "IDP file|covariate config (empty: no adjustment)|scaling config"
+declare -A DATA_VARIANTS=(
+    [harmonized]="${IDPS_HARMONIZED}||${DPATH_CONFIGS}/scaling-scaled_CN50_min.json"
+    [raw]="${IDPS_RAW}||${DPATH_CONFIGS}/scaling-scaled_CN50_min.json"
+    [raw_icv]="${IDPS_RAW}|${DPATH_CONFIGS}/covariates-icv_ratio.json|${DPATH_CONFIGS}/scaling-scaled_CN50_min.json"
+    [raw_reg]="${IDPS_RAW}|${DPATH_CONFIGS}/covariates-reg_CN.json|${DPATH_CONFIGS}/scaling-scaled_CN50_min.json"
+)
+[ -n "${DATA_VARIANTS[$DATA_VARIANT]:-}" ] || { echo "Unknown DATA_VARIANT: ${DATA_VARIANT}"; exit 1; }
+IFS='|' read -r IDPS COVARIATE_CONFIG _scaling_config <<<"${DATA_VARIANTS[$DATA_VARIANT]}"
+SCALING_CONFIG=${SCALING_CONFIG:-$_scaling_config}
+SCALING_SUFFIX=$(jq -r .suffix "$SCALING_CONFIG") || exit 1
+COVARIATE_SUFFIX=""
+if [ -n "$COVARIATE_CONFIG" ]; then
+    COVARIATE_SUFFIX=$(jq -r .suffix "$COVARIATE_CONFIG") || exit 1
+fi
 
 FBM_ARGS="--n-rounds 30 --n-updates 25 --learning-rate 0.05 \
 --lambda-time-shifts 0.01 --penalty-acceleration-factors l2 --lambda-acceleration-factors 0.1 \
@@ -90,8 +111,8 @@ set_threads() {
         NUMEXPR_NUM_THREADS=$n POLARS_MAX_THREADS=$n
 }
 
-base_tag() { echo "adni_harmonized_${1}_s${2}"; }
-final_tag() { echo "$(base_tag "$1" "$2")_heldout${TEST_PCT}pooled_seed${2}${SCALING_SUFFIX}"; }
+base_tag() { echo "adni_${DATA_VARIANT}_${1}_s${2}"; }
+final_tag() { echo "$(base_tag "$1" "$2")_heldout${TEST_PCT}pooled_seed${2}${COVARIATE_SUFFIX}${SCALING_SUFFIX}"; }
 
 wait_for_threads() {
     local n
@@ -111,9 +132,10 @@ run() {
 # ===== prep =====
 prep_one() {
     local cond=$1 seed=$2
-    local tag split_tag final
+    local tag split_tag adjusted_tag final
     tag=$(base_tag "$cond" "$seed")
     split_tag="${tag}_heldout${TEST_PCT}pooled_seed${seed}"
+    adjusted_tag="${split_tag}${COVARIATE_SUFFIX}"
     final=$(final_tag "$cond" "$seed")
 
     if [ -f "${ROOT_DIR}/data/${FL_PROG_DATE}/${final}/${final}.json" ]; then
@@ -127,7 +149,11 @@ prep_one() {
             --test-fraction "$TEST_FRACTION" --random-seed "$seed" --pooled \
             --overwrite || return 1
         run "${SCRIPTS_DIR}/merge_data.py" --tag "$split_tag" || return 1
-        run "${SCRIPTS_DIR}/scale_adni_data.py" --tag "$split_tag" \
+        if [ -n "$COVARIATE_CONFIG" ]; then
+            run "${SCRIPTS_DIR}/adjust_covariates.py" --tag "$split_tag" \
+                --config "$COVARIATE_CONFIG" || return 1
+        fi
+        run "${SCRIPTS_DIR}/scale_adni_data.py" --tag "$adjusted_tag" \
             --config "$SCALING_CONFIG" || return 1
     fi
 
@@ -256,7 +282,7 @@ fit_baseline_lane() {
     set_threads 4
     export -f fit_baseline_one wait_for_threads log run final_tag base_tag
     export SCRIPTS_DIR RESULTS_DIR LOG_DIR DPMOST_ARGS LEASPY_ARGS NICE MAX_USER_THREADS \
-        TEST_PCT SCALING_SUFFIX METRICS_ARGS
+        TEST_PCT DATA_VARIANT COVARIATE_SUFFIX SCALING_SUFFIX METRICS_ARGS
     # shellcheck disable=SC2086
     parallel --line-buffer --jobs 2 fit_baseline_one "$model" ::: $SEEDS
     log "[${model}] done"
@@ -324,7 +350,7 @@ shift
 [ "$#" -gt 0 ] && SEEDS="$*"
 
 cd "$ROOT_DIR" || exit 1
-log "FL_PROG_DATE=${FL_PROG_DATE} LOG_DIR=${LOG_DIR} SEEDS=${SEEDS}"
+log "DATA_VARIANT=${DATA_VARIANT} FL_PROG_DATE=${FL_PROG_DATE} LOG_DIR=${LOG_DIR} SEEDS=${SEEDS}"
 case $COMMAND in
 prep) cmd_prep ;;
 start-nodes) cmd_start_nodes ;;

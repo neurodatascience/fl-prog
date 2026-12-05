@@ -46,7 +46,7 @@ SYNTHETIC_CONDITION_LABELS = {
 # ADNI data condition (site layout) -> plot label, in plotting order
 ADNI_CONDITION_LABELS = {
     "iid": "Random grouping",
-    "noniid_site": "Grouped by original site",
+    "noniid_site": "Similar original sites grouped",
     "noniid_diag": "Grouped by diagnosis",
     # diagnoses per site, separated by "/" ("All": a share of every diagnosis)
     "diag_full": "All / CN / SMC / EMCI / LMCI / AD",

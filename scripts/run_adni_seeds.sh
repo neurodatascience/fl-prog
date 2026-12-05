@@ -58,6 +58,7 @@ FBM_ARGS="${FBM_BASE_ARGS} ${FBM_EXTRA_ARGS:-}"
 DIAG="--non-iid --non-iid-strategy diagnosis"
 declare -A COND_ARGS=(
     [iid]="--iid"
+    # original sites with similar mean MRI measures grouped together
     [noniid_site]="--non-iid --non-iid-strategy site"
     # one site per diagnosis group
     [noniid_diag]="$DIAG"

@@ -9,7 +9,9 @@ from typing import Any, NamedTuple
 import click
 import numpy as np
 import pandas as pd
+from sklearn.decomposition import PCA
 from sklearn.model_selection import GroupKFold
+from sklearn.preprocessing import StandardScaler
 
 from fl_prog.freesurfer import COL_SUBJECT, COL_TIMEPOINT, get_df_idp
 from fl_prog.utils.constants import CLICK_CONTEXT_SETTINGS, COL_ADAPTATION
@@ -61,32 +63,93 @@ def _get_fname_out(tag, i: int | None = None, suffix: str = ".tsv") -> str:
 
 
 def _split_participants_into_sites(
-    participant_ids: list,
-    n_sites: int,
-    site_map: dict | None = None,
-    random_state: int | None = None,
+    participant_ids: list, n_sites: int
 ) -> list[np.ndarray]:
-    if site_map is None:
-        # participant IDs are already shuffled: no need to shuffle groups
-        site_map = {
-            participant_id: i for i, participant_id in enumerate(participant_ids)
-        }
-        splitter = GroupKFold(n_splits=n_sites)
-    elif random_state is not None:
-        # randomize which groups (e.g. ADNI sites) end up in the same node
-        splitter = GroupKFold(n_splits=n_sites, shuffle=True, random_state=random_state)
-    else:
-        splitter = GroupKFold(n_splits=n_sites)
-
+    """Split ``participant_ids`` into ``n_sites`` groups of near-equal size."""
     participant_ids = np.array(participant_ids)
+    # participant IDs are already shuffled: each one is its own group
+    splitter = GroupKFold(n_splits=n_sites)
+    return [
+        participant_ids[idx_test]
+        for _, idx_test in splitter.split(
+            participant_ids, groups=np.arange(len(participant_ids))
+        )
+    ]
+
+
+def _get_site_scores(
+    df_idp: pd.DataFrame,
+    cols_biomarker: list[str],
+    site_map: dict,
+    col_subject_original: str,
+    rng: np.random.Generator,
+) -> pd.Series:
+    """Score each original site by its mean early values of ``cols_biomarker``.
+
+    Each subject contributes the earliest non-missing value of each column.
+
+    Each site's means are computed from a bootstrap sample of its subjects (drawn
+    with ``rng``). The site means are standardized and projected onto their first
+    principal component. Returns the scores indexed by original site.
+    """
+    df_first = (
+        df_idp.sort_values(COL_TIMEPOINT)
+        .groupby(level=col_subject_original)[cols_biomarker]
+        .first()
+    )
+    sites = df_first.index.map(site_map)
+    means = {}
+    for site, df_site in df_first.groupby(sites):
+        idx = rng.choice(len(df_site), size=len(df_site), replace=True)
+        means[site] = df_site.iloc[idx].mean(axis="index", skipna=True)
+    df_means = pd.DataFrame(means).T
+    df_means = df_means.fillna(df_means.mean())
+
+    values = StandardScaler().fit_transform(df_means)
+    if values.shape[1] == 1:
+        scores = values[:, 0]
+    else:
+        pca = PCA(n_components=1).fit(values)
+        scores = pca.transform(values)[:, 0]
+        # the sign of a principal component is arbitrary
+        if pca.components_[0].sum() < 0:
+            scores = -scores
+    return pd.Series(scores, index=df_means.index)
+
+
+def _split_sites_by_similarity(
+    participant_ids: list,
+    site_map: dict,
+    site_scores: pd.Series,
+    n_sites: int,
+) -> list[np.ndarray]:
+    """Group original sites with similar ``site_scores`` into ``n_sites`` nodes.
+
+    Sites are sorted by score and cut into contiguous chunks with about the same
+    number of subjects. Returns the participant IDs of each node in input order,
+    from the lowest to the highest scores.
+    """
+    participant_ids = np.array(participant_ids)
+    sites = np.array([site_map[pid] for pid in participant_ids])
+    counts = pd.Series(sites).value_counts().reindex(site_scores.sort_values().index)
+    n_before = counts.cumsum() - counts
+    # assign each site by the midpoint of its subjects
+    chunks = np.floor(n_sites * (n_before + counts / 2) / counts.sum()).astype(int)
+    if set(chunks) != set(range(n_sites)):
+        raise ValueError(
+            f"Cannot group {len(counts)} original sites into {n_sites} nodes"
+        )
 
     participant_ids_split = []
-    for _, idx_test in splitter.split(
-        participant_ids,
-        groups=[site_map[participant_id] for participant_id in participant_ids],
-    ):
-        participant_ids_split.append(participant_ids[idx_test])
-
+    for i_chunk in range(n_sites):
+        sites_chunk = chunks.index[chunks == i_chunk]
+        scores_chunk = site_scores[sites_chunk]
+        print(
+            f"Node {i_chunk + 1}: {len(sites_chunk)} original sites, "
+            f"{counts[sites_chunk].sum()} subjects, "
+            f"scores {scores_chunk.min():.2f} to {scores_chunk.max():.2f}"
+        )
+        participant_ids_split.append(participant_ids[np.isin(sites, sites_chunk)])
     return participant_ids_split
 
 
@@ -497,9 +560,18 @@ def get_adni_data(
         participant_ids_by_site = _split_participants_by_groups(
             participant_ids, site_map, adaptation_map, site_specs
         )
+    elif site_map is not None:
+        # ADNIMERGE clinical scores mostly reflect diagnosis, not site
+        cols_mri = sorted(set(cols_biomarkers) - set(measures_adnimerge))
+        site_scores = _get_site_scores(
+            df_idp, cols_mri, site_map, col_subject_original, rng
+        )
+        participant_ids_by_site = _split_sites_by_similarity(
+            participant_ids, site_map, site_scores, n_sites
+        )
     else:
         participant_ids_by_site = _split_participants_into_sites(
-            participant_ids, n_sites, site_map=site_map, random_state=rng_seed
+            participant_ids, n_sites
         )
 
     unknown_nodes = sorted(
@@ -597,6 +669,10 @@ def get_adni_data(
     "--non-iid-strategy",
     type=click.Choice(NonIIDStrategy, case_sensitive=False),
     default=DEFAULT_NON_IID_STRATEGY,
+    help=(
+        "site: group original ADNI sites with similar mean MRI measures."
+        " diagnosis: split by baseline diagnosis (see --site)."
+    ),
 )
 @click.option(
     "--site",

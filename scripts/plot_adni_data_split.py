@@ -17,6 +17,8 @@ from matplotlib.patches import Patch
 from fl_prog.plotting import get_group_order, get_group_palette, wrap_label
 from fl_prog.utils.constants import (
     ADNI_CONDITION_LABELS,
+    ADNI_DATASET_DEFAULT,
+    ADNI_DATASETS,
     CLICK_CONTEXT_SETTINGS,
     SITE_COLORS,
 )
@@ -35,9 +37,9 @@ FONTSIZE = 9
 N_ATTRIBUTE_ROWS = 2
 
 
-def _get_tag(condition: str, seed: int) -> str:
+def _get_tag(dataset: str, condition: str, seed: int) -> str:
     # same as base_tag in run_adni_seeds.sh
-    return f"adni_harmonized_{condition}_s{seed}"
+    return f"{dataset}_{condition}_s{seed}"
 
 
 def _normalize_rid(value) -> str:
@@ -50,7 +52,7 @@ def _lighten(color, amount: float) -> tuple:
 
 
 def _load_splits(
-    dpath_data: Path, fpath_adni_merge: Path, seed: int
+    dpath_data: Path, fpath_adni_merge: Path, dataset: str, seed: int
 ) -> tuple[pd.DataFrame, list[str], dict[str, set[int]]]:
     """Load the site of each subject in each condition, with its original site and
     diagnosis.
@@ -62,7 +64,7 @@ def _load_splits(
     node_by_condition = {}
     cross_sectional_nodes = {}
     for condition in ADNI_CONDITION_LABELS:
-        tag = _get_tag(condition, seed)
+        tag = _get_tag(dataset, condition, seed)
         json_data = load_json(dpath_data / tag / f"{tag}.json")
         node_by_condition[condition] = pd.Series(
             {
@@ -150,11 +152,11 @@ def _get_rows(
 
 
 def plot_adni_data_split(
-    dpath_data: Path, fpath_adni_merge: Path, seed: int, fpath_out: Path
+    dpath_data: Path, fpath_adni_merge: Path, dataset: str, seed: int, fpath_out: Path
 ):
     plt.rcParams["svg.fonttype"] = "none"
     df, group_order, cross_sectional_nodes = _load_splits(
-        dpath_data, fpath_adni_merge, seed
+        dpath_data, fpath_adni_merge, dataset, seed
     )
     rows, node_colors = _get_rows(df, group_order, cross_sectional_nodes)
 
@@ -249,23 +251,34 @@ def plot_adni_data_split(
     type=int,
     default=DEFAULT_SEED,
     show_default=True,
-    help="Seed of the splits to show (adni_harmonized_<condition>_s<seed>).",
+    help="Seed of the splits to show (<dataset>_<condition>_s<seed>).",
+)
+@click.option(
+    "--dataset",
+    type=click.Choice(ADNI_DATASETS),
+    default=ADNI_DATASET_DEFAULT,
+    help="ADNI data variant of the splits to show.",
 )
 @click.option(
     "--output",
     "fpath_out",
     type=click.Path(path_type=Path),
     help="Output path without extension (.svg and .png are written). "
-    "Default: <data-dir>/figures/data_split-s<seed>.",
+    "Default: <data-dir>/figures/data_split-s<seed>[-<dataset>].",
 )
 def main(
-    dpath_data: Path | None, fpath_adni_merge: Path, seed: int, fpath_out: Path | None
+    dpath_data: Path | None,
+    fpath_adni_merge: Path,
+    seed: int,
+    dataset: str,
+    fpath_out: Path | None,
 ):
     if dpath_data is None:
         dpath_data = get_dpath_latest(DEFAULT_DPATH_DATA)
     if fpath_out is None:
-        fpath_out = dpath_data / "figures" / f"data_split-s{seed}"
-    plot_adni_data_split(dpath_data, fpath_adni_merge, seed, fpath_out)
+        suffix = "" if dataset == ADNI_DATASET_DEFAULT else f"-{dataset}"
+        fpath_out = dpath_data / "figures" / f"data_split-s{seed}{suffix}"
+    plot_adni_data_split(dpath_data, fpath_adni_merge, dataset, seed, fpath_out)
 
 
 if __name__ == "__main__":

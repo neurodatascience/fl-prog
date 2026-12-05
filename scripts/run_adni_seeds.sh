@@ -11,8 +11,11 @@
 #        run_adni_seeds.sh {add-datasets-variants|fit-variants|variants} [SEED ...]
 #        run_adni_seeds.sh forecast [SEED ...]
 #
-# Environment overrides (besides the shared ones): IDPS, CONFIG, SCALING_CONFIG,
-# ADNI_MERGE
+# DATASET picks the input data (see DATASETS): normative-model z-scores
+# (adni_harmonized) or raw FreeSurfer values, with or without covariate adjustment.
+#
+# Environment overrides (besides the shared ones): DATASET, IDPS, CONFIG,
+# COVARIATE_CONFIG, SCALING_CONFIG, ADNI_MERGE
 
 # settings below are used by multiseed_common.sh
 # shellcheck disable=SC2034
@@ -20,14 +23,34 @@
 source "$(dirname "${BASH_SOURCE[0]}")/multiseed_common.sh"
 
 # ===== settings =====
-DATASET=adni_harmonized
-LOG_DIR=${LOG_DIR:-"${RESULTS_DIR}/${FL_PROG_DATE}/logs-adni"}
-IDPS=${IDPS:-"${ROOT_DIR}/data/_harmonized_data/ADNI_freesurfer7p1p1-forSantiago.csv-10-CN-0.5-3791-HBR_Sb_ct_DK_lifespan_79K_100sites-HBR_Sb_sa_lifespan_DK_46K_59sites-HBR_Sb_sc_lifespan_79K_100sites/harmonized.csv"}
-CONFIG=${CONFIG:-"${ROOT_DIR}/data/_Marco_data/raw/config.json"}
-SCALING_CONFIG=${SCALING_CONFIG:-"${ROOT_DIR}/data/_Marco_data/raw/scaling-scaled_CN50_min.json"}
+DATASET=${DATASET:-adni_harmonized}
+LOG_DIR=${LOG_DIR:-"${RESULTS_DIR}/${FL_PROG_DATE}/logs-${DATASET}"}
+DPATH_CONFIGS="${ROOT_DIR}/data/_Marco_data/raw"
+IDPS_HARMONIZED="${ROOT_DIR}/data/_harmonized_data/ADNI_freesurfer7p1p1-forSantiago.csv-10-CN-0.5-3791-HBR_Sb_ct_DK_lifespan_79K_100sites-HBR_Sb_sa_lifespan_DK_46K_59sites-HBR_Sb_sc_lifespan_79K_100sites/harmonized.csv"
+IDPS_RAW="${DPATH_CONFIGS}/ADNI_freesurfer7p1p1-forSantiago.csv"
+SCALING_DEFAULT="${DPATH_CONFIGS}/scaling-scaled_CN50_min.json"
+# dataset -> "IDP file|covariate config (empty: no adjustment)|scaling config"
+# (keep the names in sync with ADNI_DATASETS in fl_prog/utils/constants.py)
+declare -A DATASETS=(
+    [adni_harmonized]="${IDPS_HARMONIZED}||${SCALING_DEFAULT}"
+    [adni_raw]="${IDPS_RAW}||${SCALING_DEFAULT}"
+    [adni_raw_icv]="${IDPS_RAW}|${DPATH_CONFIGS}/covariates-icv_ratio.json|${SCALING_DEFAULT}"
+    [adni_raw_reg]="${IDPS_RAW}|${DPATH_CONFIGS}/covariates-reg_CN.json|${SCALING_DEFAULT}"
+)
+[ -n "${DATASETS[$DATASET]:-}" ] || { echo "Unknown DATASET: ${DATASET}"; exit 1; }
+IFS='|' read -r _idps _covariate_config _scaling_config <<<"${DATASETS[$DATASET]}"
+IDPS=${IDPS:-$_idps}
+COVARIATE_CONFIG=${COVARIATE_CONFIG:-$_covariate_config}
+SCALING_CONFIG=${SCALING_CONFIG:-$_scaling_config}
+CONFIG=${CONFIG:-"${DPATH_CONFIGS}/config.json"}
 ADNI_MERGE=${ADNI_MERGE:-"/data/origami/nikhil/datasets/adni/derivatives/idp/experiment_data/ADNIMERGE.csv"}
 # exported for final_tag in parallel jobs
-export SCALING_SUFFIX="_scaled_CN50_min"
+SCALING_SUFFIX=$(jq -r .suffix "$SCALING_CONFIG") || exit 1
+COVARIATE_SUFFIX=""
+if [ -n "$COVARIATE_CONFIG" ]; then
+    COVARIATE_SUFFIX=$(jq -r .suffix "$COVARIATE_CONFIG") || exit 1
+fi
+export SCALING_SUFFIX COVARIATE_SUFFIX
 
 FBM_ARGS="${FBM_BASE_ARGS} ${FBM_EXTRA_ARGS:-}"
 
@@ -61,15 +84,16 @@ N_NODES=${N_NODES:-6}     # largest number of sites (diag_full)
 # far from the ports used by other Fed-BioMed instances
 PORT_BASE=${PORT_BASE:-50500}
 
-final_tag() { echo "$(base_tag "$1" "$2")_heldout${TEST_PCT}pooled_seed${2}${SCALING_SUFFIX}"; }
+final_tag() { echo "$(base_tag "$1" "$2")_heldout${TEST_PCT}pooled_seed${2}${COVARIATE_SUFFIX}${SCALING_SUFFIX}"; }
 
 # ===== prep =====
 prep_one() {
     local cond=$1 seed=$2
-    local tag split_tag final
+    local tag split_tag adjusted_tag final
     [ -n "${COND_ARGS[$cond]+x}" ] || { log "[ERROR] unknown condition ${cond}"; return 1; }
     tag=$(base_tag "$cond" "$seed")
     split_tag="${tag}_heldout${TEST_PCT}pooled_seed${seed}"
+    adjusted_tag="${split_tag}${COVARIATE_SUFFIX}"
     final=$(final_tag "$cond" "$seed")
 
     if [ -f "${ROOT_DIR}/data/${FL_PROG_DATE}/${final}/${final}.json" ]; then
@@ -84,7 +108,11 @@ prep_one() {
         --test-fraction "$TEST_FRACTION" --random-seed "$seed" --pooled \
         --overwrite || return 1
     run "${SCRIPTS_DIR}/merge_data.py" --tag "$split_tag" || return 1
-    run "${SCRIPTS_DIR}/scale_adni_data.py" --tag "$split_tag" \
+    if [ -n "$COVARIATE_CONFIG" ]; then
+        run "${SCRIPTS_DIR}/adjust_covariates.py" --tag "$split_tag" \
+            --config "$COVARIATE_CONFIG" || return 1
+    fi
+    run "${SCRIPTS_DIR}/scale_adni_data.py" --tag "$adjusted_tag" \
         --config "$SCALING_CONFIG" || return 1
 }
 

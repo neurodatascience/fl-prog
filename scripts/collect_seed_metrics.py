@@ -33,15 +33,16 @@ from fl_prog.metrics import (
 from fl_prog.plotting import get_categorical_palette, save_fig_formats
 from fl_prog.utils.constants import (
     ADNI_CONDITION_LABELS,
+    ADNI_DATASET_DEFAULT,
+    ADNI_DATASETS,
     CLICK_CONTEXT_SETTINGS,
     SYNTHETIC_CONDITION_LABELS,
 )
 
-DATASET_ADNI = "adni_harmonized"
 DATASET_SYNTHETIC = "synth_fullcov"
 # same simulation with ADNI-like (reduced) disease coverage
 DATASET_SYNTHETIC_ADNILIKE = "synth_adnilike"
-DATASETS = [DATASET_ADNI, DATASET_SYNTHETIC, DATASET_SYNTHETIC_ADNILIKE]
+DATASETS = [*ADNI_DATASETS, DATASET_SYNTHETIC, DATASET_SYNTHETIC_ADNILIKE]
 
 # (model type, data condition, setup[, variant]) -> model label
 # variant: Fed-BioMed aggregator/optimizer from the file name (see _get_variant),
@@ -110,8 +111,10 @@ RECOVERY_METRICS = {
 SET_NAMES_FORECAST = [SET_NAME_TEST_FIT, SET_NAME_TEST_FORECAST]
 # prefix of the recovery set names of held-out subjects (also "_shifted")
 PREFIX_SET_NAME_RECOVERY_TEST = "recovery_per_subject_test"
+# longest names first, so that e.g. adni_raw doesn't match adni_raw_icv tags
 PATTERN_TAG = re.compile(
-    rf"^(?P<dataset>{'|'.join(DATASETS)})_(?P<condition>.+?)_s(?P<seed>\d+)_"
+    rf"^(?P<dataset>{'|'.join(sorted(DATASETS, key=len, reverse=True))})"
+    rf"_(?P<condition>.+?)_s(?P<seed>\d+)_"
 )
 # Fed-BioMed run tag: fedbiomed[-<setups>]-...-<scaling|no_scaling>-<aggregator[_optimizer][_locallrX]>-<seed>-
 PATTERN_FBM_AGGREGATOR = re.compile(
@@ -453,7 +456,7 @@ def main(dpath_results: Path, dataset: str | None, forecast_after: int | None):
     if dataset is None:
         dataset = _infer_dataset(dpath_results)
     # keep original output names for ADNI
-    suffix = "" if dataset == DATASET_ADNI else f"-{dataset}"
+    suffix = "" if dataset == ADNI_DATASET_DEFAULT else f"-{dataset}"
 
     dpath_out = dpath_results / DNAME_FIGURES
     dpath_out.mkdir(parents=True, exist_ok=True)

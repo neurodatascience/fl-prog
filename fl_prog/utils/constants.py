@@ -26,6 +26,10 @@ DPMOST_COL_TIMEPOINT = "time"
 # normative modelling
 COL_ADAPTATION = "adaptation"
 
+# ADNI dataset names: DATASET in run_adni_seeds.sh
+ADNI_DATASETS = ["adni_harmonized", "adni_raw", "adni_raw_icv", "adni_raw_reg"]
+ADNI_DATASET_DEFAULT = "adni_harmonized"
+
 # plotting
 SITE_COLORS = ["#1f3b73", "#b2182b", "#e6ab02", "#4d4d4d", "#7b3294", "#1b9e77"]
 

@@ -11,7 +11,6 @@ import numpy as np
 import pandas as pd
 from sklearn.decomposition import PCA
 from sklearn.model_selection import GroupKFold
-from sklearn.preprocessing import StandardScaler
 
 from fl_prog.freesurfer import COL_SUBJECT, COL_TIMEPOINT, get_df_idp
 from fl_prog.utils.constants import CLICK_CONTEXT_SETTINGS, COL_ADAPTATION
@@ -86,10 +85,9 @@ def _get_site_scores(
 ) -> pd.Series:
     """Score each original site by its mean early values of ``cols_biomarker``.
 
-    Each subject contributes the earliest non-missing value of each column.
-
-    Each site's means are computed from a bootstrap sample of its subjects (drawn
-    with ``rng``). The site means are standardized and projected onto their first
+    Each subject contributes the earliest non-missing value of each column,
+    z-scored across all subjects. Each site's means are computed from a bootstrap
+    sample of its subjects (drawn with ``rng``), then projected onto their first
     principal component. Returns the scores indexed by original site.
     """
     df_first = (
@@ -97,15 +95,17 @@ def _get_site_scores(
         .groupby(level=col_subject_original)[cols_biomarker]
         .first()
     )
+    # site differences are measured relative to the spread between subjects
+    df_first = (df_first - df_first.mean()) / df_first.std()
     sites = df_first.index.map(site_map)
     means = {}
     for site, df_site in df_first.groupby(sites):
         idx = rng.choice(len(df_site), size=len(df_site), replace=True)
         means[site] = df_site.iloc[idx].mean(axis="index", skipna=True)
-    df_means = pd.DataFrame(means).T
-    df_means = df_means.fillna(df_means.mean())
+    # a site with no values for a column gets the overall mean
+    df_means = pd.DataFrame(means).T.fillna(0)
 
-    values = StandardScaler().fit_transform(df_means)
+    values = df_means.to_numpy()
     if values.shape[1] == 1:
         scores = values[:, 0]
     else:
